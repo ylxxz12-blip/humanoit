@@ -123,6 +123,12 @@ export function bindDialogs(ctx){
     ['New project','FilePlus2',()=>ctx.files.fresh()],
     ['Open project','FolderOpen',()=>ctx.files.show(),'⌘O'],
     ['Import file','FileUp',()=>ctx.importAny()],
+    ...(['localhost','127.0.0.1'].includes(location.hostname)?[
+      ['照片建模 · GNM','ScanFace',async()=>{
+        const {portraitDialog}=await import('./portrait-dialog.js')
+        portraitDialog(ctx,modal)
+      }]
+    ]:[]),
     ...(ctx.s.engine==='epic'?[['Conform mesh…','Scan',()=>ctx.conformMesh()],['Custom mesh…','ScanLine',()=>ctx.customMesh()]]:[]),
     null,
     ['Rename project…','FileText',()=>ctx.renameProject()],

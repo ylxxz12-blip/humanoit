@@ -1,0 +1,16 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -58,4 +58,13 @@
+     hair.Move = make_float4(0.f, 0.f, 0.f, 1.f);
+     hair.EulerDim = make_int3(hairN);
+     hair.ID = 0;
++
++    // Humanoit exports matched Y-up geometry in metres. Scale both to cm.
++    const char* portrait = getenv("HUMANOIT_SALON_HEAD");
++    const char* groom = getenv("HUMANOIT_SALON_GROOM");
++    if (portrait && *portrait && groom && *groom) {
++        head.FileName = portrait;
++        hair.FileName = groom;
++        head.Move = hair.Move = make_float4(0.f, 0.f, 0.f, 100.f);
++    }
+ }

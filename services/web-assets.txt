@@ -19,6 +19,7 @@ humanoit-favicon.png
 humanoit.png
 licenses/BodyParts3D.txt
 licenses/Dependencies.txt
+licenses/DigitalSalon.txt
 licenses/GroomLab-LICENSE.txt
 licenses/GroomLab-NOTICE.txt
 licenses/Humanoit.txt

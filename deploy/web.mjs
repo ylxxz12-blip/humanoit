@@ -22,6 +22,7 @@ export function webServer(download,coffeeOptions,usageOptions,previous){
   catch(error){console.error('Usage storage unavailable',error.code||error.message)}
   const server=createServer(async(req,res)=>{
     try{
+      if(download?.portrait && req.url.startsWith('/portrait/'))return await download.portrait(req,res)
       if(req.url==='/usage'&&usage)return res.writeHead(307,{Location:'/usage/'}).end()
       if(req.url==='/activity'||req.url.startsWith('/usage/')){
         if(!usage)return res.writeHead(404,{'Cache-Control':'no-store'}).end()

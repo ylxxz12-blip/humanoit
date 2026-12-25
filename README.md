@@ -50,6 +50,8 @@ The local browser preview opens Petite in desktop Chrome or Edge without Compani
 
 ## Run locally
 
+For the three-repository Linux setup, open **Project menu → 照片建模 · GNM** to generate a neutral head from a portrait and refine it with HumanReconstruct. See the [single-photo workflow](docs/portrait-gnm.md).
+
 Use **Node.js 22.12 or newer**. This preview needs a private asset directory. From the repository root, run
 
 ```sh

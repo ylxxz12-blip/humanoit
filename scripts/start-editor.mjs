@@ -41,11 +41,12 @@ export async function serveEditor(port,{server=webServer(),request=fetch,read=re
   return url
 }
 
-export async function localEditor(){
+export async function localEditor({portrait}={}){
   const home=process.env.HUMANOIT_HOME||loadEnv('web',root,'HUMANOIT_PREVIEW_HOME').HUMANOIT_PREVIEW_HOME
   if(!home)throw Error('Set HUMANOIT_HOME to the prepared private preview directory.')
   const {api}=await localModelOnly(home,true)
-  return webServer({...api,library:localObjects(home)})
+  const {portraitRoutes}=await import('./portrait.mjs')
+  return webServer({...api,library:localObjects(home),portrait:portrait??portraitRoutes()})
 }
 
 async function main(){

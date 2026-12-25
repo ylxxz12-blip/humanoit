@@ -51,3 +51,10 @@ The editor checks the loaded character profile and relevant attachments before e
 | Local After Hours textile detail v1 in `Addons/textiles` | Private material maps generated with Google Nano Banana from user-provided fabric samples. [Gemini API terms](https://ai.google.dev/gemini-api/terms) and the source owners’ rights apply. The references, generated images and derivatives have no redistribution clearance and are excluded from the source, web build and Companion installer. |
 | MetaHuman Speech models and face mapping | Check the agreement supplied with the local speech package, including [publisher terms](public/licenses/Unreal-Engine.txt) for covered technology. |
 | Cloth baking | The separately installed [NeDO Blender integration](https://github.com/Ni-zav/nedo-blender/blob/50feb2ca5fa6e9c20010ca0a78c32f7b3c757720/THIRD_PARTY_NOTICES.md) uses GPL-3.0-or-later and documents Apache-2.0 upstream components. On Windows, setup downloads its official [prebuilt accelerator](https://pypi.org/project/nedo-blender-native/1.6.2/) and the MIT-licensed [Zig compiler](https://github.com/ziglang/zig/blob/master/LICENSE) from PyPI. Humanoit distributes neither. [NeDO-Metal](https://github.com/eDeveloperOZ/NeDO-Metal/blob/6322482fb651c9f0c5016c982587b8d3acc442a2/LICENSE) uses Apache 2.0. The optional CUDA graph path uses a user-installed [PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE) (BSD-style license); no PyTorch or CUDA binaries are bundled. |
+
+## Digital Salon
+
+The local portrait editor adapts the .data codec and selected force, contact and
+strain constraints from [Digital Salon](https://github.com/digital-salon/Digital-Salon/tree/4aacd4913a48d0b32012a672da2b35f27fc8f171/extern/hairsim/src).
+See the [MIT notice](public/licenses/DigitalSalon.txt). No third-party groom,
+sample head or CUDA runtime is included.
