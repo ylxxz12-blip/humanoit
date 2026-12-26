@@ -7,7 +7,7 @@ import {portraitRoutes} from '../portrait.mjs'
 import {linearPng} from '../../src/platform/linear-png.js'
 import {webServer} from '../../deploy/web.mjs'
 
-function triangle(color,texture=false){
+function triangle(color,texture=false,expressions=false){
   const positions=new Float32Array([-.05,-.04,0,.05,-.04,0,0,.07,.10])
   let bytes=Buffer.concat([Buffer.from(positions.buffer),Buffer.from([0,0,1,0,2,0,0,0])])
   const doc={
@@ -30,6 +30,23 @@ function triangle(color,texture=false){
     doc.textures=[{source:0}]
     doc.materials[0].pbrMetallicRoughness.baseColorTexture={index:0}
   }
+  if(expressions){
+    const mesh=doc.meshes[0]
+    const names=['Smile','Ease','Focus','LookLeft','LookRight']
+    mesh.extras={targetNames:names}
+    mesh.weights=names.map(()=>0)
+    mesh.primitives[0].targets=names.map(name=>{
+      const shift=name==='LookLeft'?-.04:.04
+      const delta=Buffer.from(Float32Array.of(0,0,0,0,0,0,shift,0,0).buffer)
+      const bufferView=doc.bufferViews.length
+      doc.bufferViews.push({buffer:0,byteOffset:bytes.length,byteLength:delta.length})
+      bytes=Buffer.concat([bytes,delta])
+      doc.accessors.push({bufferView,componentType:5126,count:3,type:'VEC3',
+        min:[Math.min(0,shift),0,0],max:[Math.max(0,shift),0,0]})
+      return {POSITION:doc.accessors.length-1}
+    })
+    doc.buffers[0].byteLength=bytes.length
+  }
   const json=JSON.stringify(doc)
   const text=Buffer.from(json.padEnd(Math.ceil(json.length/4)*4))
   const words=(...values)=>Buffer.from(new Uint32Array(values).buffer)
@@ -37,7 +54,7 @@ function triangle(color,texture=false){
     text,words(bytes.length,0x004e4942),bytes])
 }
 
-const white=triangle([.8,.8,.8,1]),skin=triangle([.9,.3,.2,1],true)
+const white=triangle([.8,.8,.8,1],false,true),skin=triangle([.9,.3,.2,1],true,true)
 let root
 const calls=[]
 const portrait=portraitRoutes(async dir=>{
@@ -52,7 +69,7 @@ const portrait=portraitRoutes(async dir=>{
   calls.push(stage)
   const folder=join(dir,'refine-v'+stage)
   await mkdir(folder)
-  await writeFile(join(folder,'white.glb'),white)
+  await writeFile(join(folder,'white.glb'),stage>=15?white:triangle([.8,.8,.8,1]))
   if(stage>=15)await writeFile(join(folder,'skin.glb'),skin)
   await writeFile(join(folder,'report.json'),JSON.stringify({
     stage,stages:[stage],photo_rotation:[[1,0,0],[0,1,0],[0,0,1]],
@@ -158,8 +175,27 @@ try{
   await closeTransfer()
   console.log('G2F local validation and handoff from V18 passed')
   for(const label of ['标准正脸','45°','侧脸','原照角度'])await text(label).click()
+  const smile=dialog.getByRole('slider',{name:'微笑'})
+  const gaze=dialog.getByRole('slider',{name:'左右视线'})
+  assert.equal(await smile.inputValue(),'0')
+  await smile.press('End')
+  await gaze.press('Home')
+  assert.equal(await gaze.inputValue(),'-100')
+  await gaze.press('End')
   await text('肤色').click()
   await idle()
+  assert.equal(await smile.inputValue(),'100')
+  assert.equal(await gaze.inputValue(),'100')
+  const canvas=dialog.locator('.portrait-views canvas')
+  const posed=await canvas.screenshot()
+  await text('查看中性').click()
+  const neutral=await canvas.screenshot()
+  assert(!neutral.equals(posed))
+  await text('恢复预览').click()
+  assert((await canvas.screenshot()).equals(posed))
+  await text('重置表情').click()
+  assert.equal(await smile.inputValue(),'0')
+  assert((await canvas.screenshot()).equals(neutral))
   assert(requests.some(url=>url.endsWith('/refine-v18/skin.glb')))
   assert.equal(await dialog.locator('button[aria-pressed=true]').innerText(),'肤色')
   assert.equal(await text('精修报告').getAttribute('download'),'V18-report.json')
@@ -169,6 +205,7 @@ try{
   await text('一键精修至 V8').click()
   await idle()
   assert.equal(await text('下载肤色 GLB').count(),0)
+  assert.equal(await dialog.getByRole('slider').count(),0)
   assert.equal(await text('下载白模 GLB').getAttribute('download'),'V8-white.glb')
   await text('五官拟合与照片贴图').click()
   await text('打开发型库').waitFor()

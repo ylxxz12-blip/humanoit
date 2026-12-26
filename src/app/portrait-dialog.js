@@ -9,6 +9,44 @@ async function submit(path,body){
   return result
 }
 
+function expressionPanel(viewer){
+  const panel=div('portrait-expression')
+  const sliders=[]
+  const compare=button('查看中性',()=>update(!neutral))
+  const reset=button('重置表情',()=>{
+    for(const {input} of sliders)input.value='0'
+    update(false)
+  })
+  let neutral=false
+  function update(showNeutral){
+    neutral=showNeutral
+    const weights={}
+    for(const {input,output,key,opposite} of sliders){
+      const value=input.valueAsNumber
+      output.value=value+'%'
+      weights[key]=neutral?0:Math.max(0,value)/100
+      if(opposite)weights[opposite]=neutral?0:Math.max(0,-value)/100
+    }
+    compare.querySelector('span').textContent=neutral?'恢复预览':'查看中性'
+    compare.disabled=reset.disabled=sliders.every(({input})=>input.valueAsNumber===0)
+    viewer.express(weights)
+  }
+  for(const [label,key,opposite] of [
+    ['微笑','Smile'],['唇周放松','Ease'],['视线上抬','Focus'],['左右视线','LookRight','LookLeft']
+  ]){
+    if(!viewer.expressions.has(key)||opposite&&!viewer.expressions.has(opposite))continue
+    const input=attr(h('input'),{type:'range',min:opposite?-100:0,max:100,value:0,'aria-label':label})
+    const output=h('output')
+    sliders.push({input,output,key,opposite})
+    input.oninput=()=>update(false)
+    panel.append(h('label','',label,input,output))
+  }
+  if(!sliders.length)return
+  panel.append(div('portrait-actions',compare,reset,info('表情仅供预览。下载的模型保留控制项，初始为中性。')))
+  update(false)
+  return panel
+}
+
 export function portraitDialog(ctx,modal){
   const {main,dialog}=modal('照片建模 · GNM',{cls:'portrait-window'})
   const status=attr(info('选择一张清晰、无遮挡、表情自然的单人正面照。'),{role:'status'})
@@ -130,6 +168,8 @@ export function portraitDialog(ctx,modal){
     actions.replaceChildren(h('strong','',prefix),transfer(base+'white.glb',report),links)
     const views=await inspect(base+'white.glb',report)
     if(!views)return
+    const expressions=expressionPanel(dispose)
+    if(expressions)views.after(expressions)
     const switcher=div('choose')
     const note='拖动旋转，滚轮缩放。单张正面照无法验证侧脸深度。'
     let current='white'

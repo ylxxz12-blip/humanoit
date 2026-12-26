@@ -95,7 +95,23 @@ export async function preview(views,url,stage){
     controls.update()
     render()
   }
-  // Swap only the displayed mesh. Keep camera pose and zoom for inspection.
+  // A globe, tear line or brow may carry only a subset of the skin keys.
+  // Match by name on each object, never by the skin's target order.
+  const dictionary=head.getObjectByName('Skin')?.morphTargetDictionary
+  dispose.expressions=new Set(Object.keys(dictionary??{}))
+  let weights={}
+  dispose.express=values=>{
+    weights=values
+    head.traverse(obj=>{
+      if(!obj.morphTargetDictionary)return
+      for(const [name,value] of Object.entries(weights)){
+        const index=obj.morphTargetDictionary[name]
+        if(index!==undefined)obj.morphTargetInfluences[index]=value
+      }
+    })
+    render()
+  }
+  // Keep camera, zoom and expression when switching surface materials.
   dispose.switchModel=async url=>{
     const next=await loadHead(url)
     if(closed)return release(next)
@@ -103,7 +119,7 @@ export async function preview(views,url,stage){
     release(head)
     head=next
     orientation.add(head)
-    render()
+    dispose.express(weights)
   }
   dispose.toggleHair=async (url,panel,status)=>{
     if(!library){
