@@ -21,6 +21,10 @@ npm run dev
 
 当前翻译覆盖常用面板、操作提示、设置与导出选项。独立的 Companion 授权页、部分专业工具、第三方说明和错误消息仍会显示英文。请以原始许可文本为准。
 
+## 单照头模
+
+使用三仓库本地环境时，从项目菜单打开「照片建模 · GNM」。按[建模与精修步骤](portrait-gnm.md)先检查白模，再对照[问题排查与验收表](portrait-review.md)复核脸型、五官、皮肤和交付文件。
+
 ## 贡献翻译
 
 界面词条位于 [zh-CN.json](../src/app/i18n/zh-CN.json)，含数值的动态文案由 [zh-CN.js](../src/app/i18n/zh-CN.js) 里的规则合成，[engine.js](../src/app/i18n/engine.js) 只负责按当前语言合成。新增一种语言：复制 `zh-CN.js` 改译，再在 [locales.js](../src/app/i18n/locales.js) 登记一行，设置里的语言列表会自动多出这一项。新增面向用户的文本时，保留程序标识、快捷键、单位和文件扩展名。可在显示项目名等原始内容的元素上设置 `translate="no"`。

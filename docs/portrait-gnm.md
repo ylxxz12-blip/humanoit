@@ -4,6 +4,8 @@
 
 **先让白模在多个角度下像本人。** 如果脸型或五官结构仍有明显偏差，先回到相机校准和几何拟合。皮肤、妆容、毛发、灯光和渲染质量都排在后面。此原则适用于每张新照片和每次版本迭代。
 
+遇到脸型收缩过度、眼神不自然、嘴角有钩、皮肤涂抹感或保存失败时，查阅[问题排查与验收表](portrait-review.md)。文末有可复制到私人任务目录的逐轮记录模板。
+
 ### 白模验收顺序
 
 1. **校准机位。** 保留原照和 GNM 原始中性网格。先对齐原照的头部姿态、相机投影与画面比例，再单独检查标准正脸。排除转头、俯仰或透视造成的差异后再调整脸型。
@@ -24,7 +26,7 @@
 1. 打开角色项目，从项目菜单选择「照片建模 · GNM」。选择一张有授权的单人正面 JPG 或 PNG，表情自然，鼻翼清楚可见。限制为 12 MiB 和 2400 万像素。
 2. 点击「生成中性头模」。GNM 用 GLR 定位人脸，用 GMR 回归参数，再由 v4 Head 计算中性皮肤网格。可下载原始 GLB 与 NPZ 参数。NPZ 保存原始预测的身份、表情、旋转和平移，GLB 用身份参数生成中性表情，按预测的拍摄角度整体旋转，让精修预览与原照对齐。NPZ 中的 photo_rotation 保存该旋转矩阵，采用行向量约定。
 3. 选择精修方式。
-   - 推荐点击「一键精修至 V18」。可先从下拉菜单改选 V8 至 V18 中的任一版本。详见下文的分阶段检查。
+   - 新照片建议先选 V8 看轮廓，V10 看体积，V13 复核整脸，V15 复核末版白模，再比较 V16～V18 材质。每次选好目标后点击对应的精修按钮。默认「一键精修至 V18」会连续计算全部自动阶段，完成后先显示白模，途中不会暂停验收。
    - 常规方式点击「五官拟合与照片贴图」。使用 GNM 环境中的 OpenCV、trimesh、SciPy 和 Pillow。HumanReconstruct 用可见点估计弱透视投影，平滑调整横纵坐标，保留 GNM 深度。每五个点留一个检查平均投影误差，该值不能衡量身份相似度。投射前排除眉眼、鼻孔与嘴唇对光照估计的影响，用两种尺度的平滑亮度和色度场减弱阴影。两只眼球独立生成。拖动预览比较侧面。单照不能恢复真实反照率、头发或背面，未观察区域沿用估计肤色。
    - 手动方式在 HumanReconstruct 面板依次点击模型和照片上的 11 组对应点。放大鼻部复核后点击「提交精修」。当前仅调整鼻翼横向几何。若没有安全改善，保留原模型。
 4. 常规方式下载带贴图 GLB 可保留材质及眼球。也可以下载纯几何 GLB 或选择「拟合到当前角色」。后者需要支持自定义头部拟合的 MetaHuman 角色和相应资源。在 Points 中配准眼角、鼻尖、下巴等分散点，运行拟合，检查侧面与颈部后再应用。网格导入不会自动替换骨架或迁移贴图。
@@ -43,13 +45,13 @@
 
 ## 离线检查
 
-在工作区根目录执行以下命令。测试使用合成数据，不需要下载模型。
+在工作区根目录执行以下命令。测试使用合成数据，不需要下载模型。分阶段测试包括 pytest 函数，请在已安装 pytest、OpenCV 和 trimesh 的 GNM 环境运行，单独执行 unittest 会漏掉这些检查。
 
 ```bash
 (cd GNM && ../.human-env/gnm/bin/python -B -m unittest gnm.prediction.examples.export_head_test)
-(cd HumanReconstruct && ../.human-env/gnm/bin/python -B -m unittest discover -s tests -p test_gnm_portrait.py)
+(cd HumanReconstruct && ../.human-env/gnm/bin/python -B -m pytest -q tests/test_portrait*.py tests/test_gnm_portrait.py tests/test_swept_hair.py)
 (cd HumanReconstruct && ../.human-env/ahmr/bin/python -B -m unittest discover -s tests)
-(cd humanoit && node --test tests/platform/portrait.test.mjs)
+(cd humanoit && node --test tests/platform/portrait.test.mjs tests/platform/portrait-hair.test.mjs tests/platform/portrait-salon.test.mjs)
 ```
 
 已安装角色资源并完成构建后，可在 humanoit 目录运行 `node scripts/qa/portrait.mjs`。它使用合成几何替代神经网络预测，在 Chromium 中验证标注、Blender 精修、精修头模导入与任务清理。默认浏览器路径是 `/usr/bin/chromium`，可通过 CHROMIUM 指定。该检查不执行角色绑定。
@@ -60,9 +62,11 @@
 
 有本地授权照片和完整环境时，可选运行 `node scripts/qa/portrait-local.mjs "$PHOTO"`。此检查启动临时回环接口，实际执行 GNM、Blender 和 V8～V18，校验白模与肤色版边界、贴图、报告、缓存和清理。首次运行可能下载权重。脚本不会把照片或生成物写入仓库。精修命令行、可编辑 Blender 工程及逐步验收见 HumanReconstruct 的 `tools/portrait_stages/README.md`。
 
-## 皮肤材质与灯光检查
+## 常规贴图分支的皮肤材质与灯光检查
 
-自动精修输出的 portrait.glb 包含基础色、切线空间法线、金属度与粗糙度贴图。粗糙度由五官位置和局部细节估算，法线叠加固定随机种子的微细纹理。单照无法测出实际毛孔和皮下散射系数。
+以下操作使用「五官拟合与照片贴图」生成的 `portrait.glb`。分阶段精修使用 `white.glb` 和 V15 起的 `skin.glb`，其 Blender 工程按上文三仓库联调说明生成。
+
+`portrait.glb` 包含基础色、切线空间法线、金属度与粗糙度贴图。粗糙度由五官位置和局部细节估算，法线叠加固定随机种子的微细纹理。单照无法测出实际毛孔和皮下散射系数。
 
 若要生成 Blender 工程，先将下载的 portrait.glb 放入独立输出目录。在 HumanReconstruct 目录中运行以下命令，将 JOB 换成该目录。会在其中写入 skin.blend 和四个同名场景的 PNG，已有同名渲染会被覆盖。
 
@@ -74,7 +78,7 @@ blender -b --factory-startup --python-exit-code 1 -P tools/portrait_lights.py --
 
 ### 全头 UV
 
-GNM 导出皮肤三角面的逐角 UV 和耳部区域。旧任务缺少这些字段，需要重新运行 GNM。HumanReconstruct 按原始三角面顺序烘焙 2048 × 2048 的基础色、金属度与粗糙度、切线空间法线。接缝处拆分 UV 顶点时保留原曲面法线。自动精修导出的 GLB 已内嵌贴图，纯几何拟合输入保持原来的拓扑。
+GNM 导出皮肤三角面的逐角 UV 和耳部区域。旧任务缺少这些字段，需要重新运行 GNM。HumanReconstruct 按原始三角面顺序烘焙 2048 × 2048 的基础色、金属度与粗糙度、切线空间法线。接缝处拆分 UV 顶点时保留原曲面法线。常规分支导出的 `portrait.glb` 已内嵌贴图，纯几何拟合输入保持原来的拓扑。
 
 手动运行 ahmr.gnm_portrait 时，输出目录中的 photo-weight.png 是正面照片的混合权重。白色表示主要使用照片颜色，灰色为过渡，黑色为程序补全或 UV 空白区域。只凭正面照无法确认侧后方的真实肤色、皮肤斑点和耳廓细节。请勿将该权重图作为身份匹配或几何精度报告。
 
