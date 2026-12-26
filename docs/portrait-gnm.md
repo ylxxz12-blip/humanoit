@@ -17,6 +17,8 @@
 
 分阶段精修默认先展示白模。界面提供原照和当前版本的双栏预览，切换目标版本可复查之前的白模。精确的轮廓叠加、多版并排评审和相似度判断仍需人工完成。
 
+选照片后可直接点「照片 → VaM 1.x 角色包」，自动执行 GNM 和 V18 精修。带皮肤时可把面部原色转换到 Base Female UV，随形态和预设一起保存。也可以在分阶段白模验收后进入 [VaM 1.x 头部拟合与角色包导出](portrait-vam.md)，对比转换前后的正脸、45° 和侧脸。
+
 ## 环境与操作步骤
 
 在同一个工作区并排放置 `GNM`、`HumanReconstruct`、`humanoit`。使用 Node.js 24、Blender 4.3 和两个 Python 3.12 虚拟环境。此版本按 Linux 云环境布局查找 `.human-env/gnm/bin/python` 与 `.human-env/ahmr/bin/python`。GNM 需要其项目依赖与 predict 扩展。AHMR 需要 NumPy、SciPy 和 Pillow。Blender 可通过 PATH 或 AHMR_BLENDER 指定。

@@ -4,25 +4,40 @@ import {access,mkdir,readdir,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import {portraitRoutes} from '../portrait.mjs'
+import {linearPng} from '../../src/platform/linear-png.js'
 import {webServer} from '../../deploy/web.mjs'
 
-function triangle(color){
-  const positions=new Float32Array([-.05,-.04,0,.05,-.04,0,0,.07,0])
-  const bytes=Buffer.from(positions.buffer)
-  const json=JSON.stringify({
-    asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
-    meshes:[{primitives:[{attributes:{POSITION:0},material:0}]}],
+function triangle(color,texture=false){
+  const positions=new Float32Array([-.05,-.04,0,.05,-.04,0,0,.07,.10])
+  let bytes=Buffer.concat([Buffer.from(positions.buffer),Buffer.from([0,0,1,0,2,0,0,0])])
+  const doc={
+    asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name:'Skin'}],
+    meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],
     materials:[{pbrMetallicRoughness:{baseColorFactor:color}}],
-    buffers:[{byteLength:bytes.length}],bufferViews:[{buffer:0,byteLength:bytes.length}],
-    accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[-.05,-.04,0],max:[.05,.07,0]}]
-  })
+    buffers:[{byteLength:bytes.length}],bufferViews:[{buffer:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],
+    accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[-.05,-.04,0],max:[.05,.07,.10]},
+      {bufferView:1,componentType:5123,count:3,type:'SCALAR'}]
+  }
+  if(texture){
+    const image=linearPng(Uint8Array.of(200,150,120),1,1,3)
+    const uv=Buffer.from(Float32Array.of(0,1,1,1,.5,0).buffer)
+    bytes=Buffer.concat([bytes,uv,image,Buffer.alloc((4-image.length%4)%4)])
+    doc.buffers[0].byteLength=bytes.length
+    doc.bufferViews.push({buffer:0,byteOffset:44,byteLength:24},{buffer:0,byteOffset:68,byteLength:image.length})
+    doc.accessors.push({bufferView:2,componentType:5126,type:'VEC2',count:3})
+    doc.meshes[0].primitives[0].attributes.TEXCOORD_0=2
+    doc.images=[{bufferView:3,mimeType:'image/png'}]
+    doc.textures=[{source:0}]
+    doc.materials[0].pbrMetallicRoughness.baseColorTexture={index:0}
+  }
+  const json=JSON.stringify(doc)
   const text=Buffer.from(json.padEnd(Math.ceil(json.length/4)*4))
   const words=(...values)=>Buffer.from(new Uint32Array(values).buffer)
   return Buffer.concat([words(0x46546c67,2,28+text.length+bytes.length,text.length,0x4e4f534a),
     text,words(bytes.length,0x004e4942),bytes])
 }
 
-const white=triangle([.8,.8,.8,1]),skin=triangle([.9,.3,.2,1])
+const white=triangle([.8,.8,.8,1]),skin=triangle([.9,.3,.2,1],true)
 let root
 const calls=[]
 const portrait=portraitRoutes(async dir=>{
@@ -40,7 +55,8 @@ const portrait=portraitRoutes(async dir=>{
   await writeFile(join(folder,'white.glb'),white)
   if(stage>=15)await writeFile(join(folder,'skin.glb'),skin)
   await writeFile(join(folder,'report.json'),JSON.stringify({
-    stage,stages:[stage],photo_rotation:[[1,0,0],[0,1,0],[0,0,1]]
+    stage,stages:[stage],photo_rotation:[[1,0,0],[0,1,0],[0,0,1]],
+    transfer_marks_m:[[0,0,.036]]
   }))
 })
 // By default mount the compiled dialog directly. This keeps the test usable
@@ -79,20 +95,36 @@ try{
     await page.addStyleTag({url:origin+dialogCSS})
     await page.evaluate(async url=>{
       const {portraitDialog}=await import(url)
-      portraitDialog({s:{engine:'epic'}},(title,{cls})=>{
+      window.openPortrait=()=>portraitDialog({s:{engine:'epic'}},(title,{cls})=>{
         const dialog=document.createElement('dialog'),main=document.createElement('div')
         dialog.className=cls
         dialog.setAttribute('aria-label',title)
         dialog.append(main)
         document.body.append(dialog)
         dialog.showModal()
+        dialog.addEventListener('close',()=>dialog.remove())
         return {dialog,main}
       })
+      window.openPortrait()
     },origin+dialogJS)
   }
   console.log('Opening synthetic portrait job')
   const dialog=page.locator('.portrait-window')
   const text=label=>dialog.getByText(label,{exact:true})
+  const transfer=page.locator('.vam-lab')
+  const openTransfer=()=>text('VaM 1.x · G2F 拟合').click()
+  async function closeTransfer(){
+    await transfer.getByRole('button',{name:'关闭',exact:true}).click()
+    await transfer.waitFor({state:'detached'})
+  }
+  await openTransfer()
+  await transfer.getByLabel('G2F 基模 ZIP 或 DSF').setInputFiles({
+    name:'Genesis8Female.dsf',mimeType:'application/octet-stream',buffer:Buffer.from('{}')
+  })
+  await transfer.getByRole('status').filter({hasText:'Genesis 8'}).waitFor()
+  assert(await transfer.locator('[data-run]').isDisabled())
+  await closeTransfer()
+  assert.equal(requests.length,0)
   const data=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1])
   await dialog.getByLabel('正面照').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')})
   await text('生成中性头模').click()
@@ -102,6 +134,29 @@ try{
   assert.deepEqual(calls,[18])
   assert(requests.some(url=>url.endsWith('/refine-v18/white.glb')))
   assert(!requests.some(url=>url.endsWith('/skin.glb')))
+  await openTransfer()
+  await transfer.locator('[data-file=source]').filter({hasText:'V18 白模'}).waitFor()
+  assert(await transfer.getByLabel('在参考头模上标记').isVisible())
+  const chooseHead=buffer=>transfer.getByLabel('参考头模 GLB').setInputFiles({
+    name:'example.glb',mimeType:'model/gltf-binary',buffer
+  })
+  const pins=transfer.locator('[data-count=source]')
+  await chooseHead(white)
+  await transfer.getByRole('status').filter({hasText:'相同的头模'}).waitFor()
+  assert.match(await pins.textContent(),/1\/13/)
+  assert(await transfer.locator('[data-skin]').isChecked())
+  assert(await transfer.locator('[data-skin-options]').isVisible())
+  await chooseHead(skin)
+  await transfer.locator('[name=base]:enabled').waitFor()
+  assert.match(await pins.textContent(),/1\/13/)
+  await chooseHead(triangle([.6,.7,.8,1]))
+  await transfer.locator('[data-restore]').waitFor()
+  assert.match(await pins.textContent(),/0\/13/)
+  await transfer.locator('[data-restore]').click()
+  await transfer.locator('[data-file=source]').filter({hasText:'V18 白模'}).waitFor()
+  assert.match(await pins.textContent(),/1\/13/)
+  await closeTransfer()
+  console.log('G2F local validation and handoff from V18 passed')
   for(const label of ['标准正脸','45°','侧脸','原照角度'])await text(label).click()
   await text('肤色').click()
   await idle()
@@ -127,6 +182,22 @@ try{
   await page.keyboard.press('Escape')
   assert.equal((await removed).status(),200)
   await assert.rejects(access(root),{code:'ENOENT'})
+  if(!editor){
+    await page.evaluate(()=>window.openPortrait())
+    await dialog.getByLabel('正面照').setInputFiles({name:'shortcut.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')})
+    await text('照片 → VaM 1.x 角色包').click()
+    await transfer.locator('[data-file=source]').filter({hasText:'V18 白模'}).waitFor()
+    assert(await transfer.locator('[data-auto]').isChecked())
+    assert(await transfer.locator('[data-skin-options]').isVisible())
+    assert(await transfer.locator('[data-run]').isDisabled())
+    assert.deepEqual(calls,[18,8,'detail',18])
+    await closeTransfer()
+    const cleanup=page.waitForResponse(r=>r.url().endsWith('/delete'))
+    await page.keyboard.press('Escape')
+    assert.equal((await cleanup).status(),200)
+    await assert.rejects(access(root),{code:'ENOENT'})
+    console.log('Photo to VaM shortcut handed V18 to the automatic fit and cleaned up')
+  }
   assert.deepEqual(errors,[])
   console.log('Portrait stage selection, white-first preview, cameras, skin swap, classic workflow and cleanup passed')
 }finally{

@@ -58,3 +58,12 @@ The local portrait editor adapts the .data codec and selected force, contact and
 strain constraints from [Digital Salon](https://github.com/digital-salon/Digital-Salon/tree/4aacd4913a48d0b32012a672da2b35f27fc8f171/extern/hairsim/src).
 See the [MIT notice](public/licenses/DigitalSalon.txt). No third-party groom,
 sample head or CUDA runtime is included.
+
+## VaM head transfer
+
+The browser implementation in `src/portrait-transfer` adapts the registration
+approach and file conventions of [Vkit](https://github.com/yass3d/vkit/tree/90f0c66302ef49923318049e2fb9a962fe2f0bf8/native/vkit_core/src)
+under its [MIT license](public/licenses/Vkit.txt). No Vkit executables, Daz
+figures, user meshes or VaM data are supplied. User-selected figures stay in
+the browser. Check [Daz terms](https://www.daz3d.com/eula) and the terms for
+each input before using or distributing results.

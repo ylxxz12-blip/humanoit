@@ -15,7 +15,7 @@ export function portraitDialog(ctx,modal){
   const file=attr(h('input'),{type:'file',accept:'image/jpeg,image/png','aria-label':'正面照'})
   const frame=attr(h('iframe'),{title:'HumanReconstruct 精修',referrerpolicy:'no-referrer'})
   const tools=div('portrait-actions'),actions=div('portrait-actions'),workspace=div('portrait-workspace')
-  let path,busy=false,dispose,photoURL,closeSalon
+  let path,busy=false,dispose,photoURL,closeSalon,closeTransfer
   let target=portraitStages.at(-1)
   const refine=button('一键精修至 V'+target.stage,()=>task(stages),'ScanFace','primary')
   const picker=select('精修目标版本',portraitStages.toReversed().map(({stage,key,skin})=>
@@ -40,13 +40,24 @@ export function portraitDialog(ctx,modal){
     closeSalon?.()
     closeSalon=openSalon(dialog,url)
   }
-  const run=button('生成中性头模',async()=>{
+  async function launchTransfer(url,report,autoFit=false){
+    const {openTransfer}=await import('./portrait-transfer.js')
+    if(!dialog.open)return
+    closeTransfer?.()
+    closeTransfer=openTransfer(dialog,url,report,autoFit)
+  }
+  function transfer(url,report){
+    return button('VaM 1.x · G2F 拟合',()=>task(()=>launchTransfer(url,report)),'ScanLine','secondary')
+  }
+  const run=button('生成中性头模',()=>start(false),'ScanFace','primary')
+  const toVam=button('照片 → VaM 1.x 角色包',()=>start(true),'ScanLine','secondary')
+  async function start(vam){
     const photo=file.files[0]
     if(!photo||photo.size>12*1024*1024){
       status.textContent='请选择 12 MB 以内的 JPG 或 PNG。'
       return
     }
-    run.disabled=file.disabled=true
+    toVam.disabled=run.disabled=file.disabled=true
     status.textContent='GNM 正在建模，随后 Blender 会生成标注预览。首次下载模型可能需要几分钟。'
     try{
       const {id}=await submit('new',photo)
@@ -61,11 +72,15 @@ export function portraitDialog(ctx,modal){
       main.replaceChildren(tools,status,actions,workspace)
       status.textContent='建议先精修并检查白模，再看肤色。下方标注仅用于手动精修鼻翼。发型库使用「五官拟合与照片贴图」。'
       output('baseline.glb')
+      if(vam)await task(async()=>{
+        const result=await stages()
+        if(result)await launchTransfer(result.url,result.report,true)
+      })
     }catch(error){
-      run.disabled=file.disabled=false
+      toVam.disabled=run.disabled=file.disabled=false
       status.textContent=error.message
     }
-  },'ScanFace','primary')
+  }
   function download(name,label,filename=name){
     return attr(h('a','secondary',label),{href:'/portrait/'+path+name,download:filename})
   }
@@ -112,7 +127,7 @@ export function portraitDialog(ctx,modal){
       if(file==='skin.glb'&&!skin)continue
       links.append(download(key+'/'+file,label,prefix+'-'+file))
     }
-    actions.replaceChildren(h('strong','',prefix),links)
+    actions.replaceChildren(h('strong','',prefix),transfer(base+'white.glb',report),links)
     const views=await inspect(base+'white.glb',report)
     if(!views)return
     const switcher=div('choose')
@@ -140,6 +155,7 @@ export function portraitDialog(ctx,modal){
     actions.insertBefore(cameras,links)
     if(skin)actions.insertBefore(switcher,cameras)
     status.textContent=prefix+' 白模。先检查轮廓、五官和面部体积。'+note
+    return {url:base+'white.glb',report}
   }
   async function detail(){
     status.textContent='HumanReconstruct 正在拟合五官、投射纹理并生成左右眼球。'
@@ -192,10 +208,11 @@ export function portraitDialog(ctx,modal){
   window.addEventListener('message',marks)
   dialog.addEventListener('close',()=>{
     closeSalon?.()
+    closeTransfer?.()
     dispose?.()
     if(photoURL)URL.revokeObjectURL(photoURL)
     window.removeEventListener('message',marks)
     discard()
   },{once:true})
-  main.append(status,file,info('照片仅在运行编辑器的主机处理。关闭窗口后清理任务，最长保留一小时。首次运行需下载约 2 GB 模型。'),run,button('动态梳理室 · 导入 GLB 和 DATA',()=>launchSalon(),'Brush','secondary'))
+  main.append(status,file,info('照片仅在运行编辑器的主机处理。关闭窗口后清理任务，最长保留一小时。首次运行需下载约 2 GB 模型。'),run,toVam,info('照片转 VaM 会自动完成 GNM 建模和 V18 精修。G2F 女性基模从当前浏览器本地读取。'),transfer(),button('动态梳理室 · 导入 GLB 和 DATA',()=>launchSalon(),'Brush','secondary'))
 }

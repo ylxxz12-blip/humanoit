@@ -20,6 +20,7 @@ humanoit.png
 licenses/BodyParts3D.txt
 licenses/Dependencies.txt
 licenses/DigitalSalon.txt
+licenses/Vkit.txt
 licenses/GroomLab-LICENSE.txt
 licenses/GroomLab-NOTICE.txt
 licenses/Humanoit.txt
