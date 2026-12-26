@@ -1,4 +1,6 @@
-import {attr,button,div,h,info} from './ui.js'
+import {attr,button,div,h,info,pressed,select} from './ui.js'
+import {portraitStages} from '../portrait/refinement-stages.js'
+import './portrait-dialog.css'
 
 async function submit(path,body){
   const response=await fetch('/portrait/'+path,{method:'POST',headers:{'X-Portrait':'1'},body})
@@ -8,13 +10,30 @@ async function submit(path,body){
 }
 
 export function portraitDialog(ctx,modal){
-  const {main,dialog}=modal('照片建模 · GNM')
+  const {main,dialog}=modal('照片建模 · GNM',{cls:'portrait-window'})
   const status=attr(info('选择一张清晰、无遮挡、表情自然的单人正面照。'),{role:'status'})
   const file=attr(h('input'),{type:'file',accept:'image/jpeg,image/png','aria-label':'正面照'})
   const frame=attr(h('iframe'),{title:'HumanReconstruct 精修',referrerpolicy:'no-referrer'})
-  const actions=div('portrait-actions')
-  let path,busy=false,dispose,photoURL
-  let closeSalon
+  const tools=div('portrait-actions'),actions=div('portrait-actions'),workspace=div('portrait-workspace')
+  let path,busy=false,dispose,photoURL,closeSalon
+  let target=portraitStages.at(-1)
+  const refine=button('一键精修至 V'+target.stage,()=>task(stages),'ScanFace','primary')
+  const picker=select('精修目标版本',portraitStages.toReversed().map(({stage,key,skin})=>
+    [key,'V'+stage+(skin?' · 白模和肤色':' · 白模')]),target.key,key=>{
+    target=portraitStages.find(item=>item.key===key)
+    refine.querySelector('span').textContent='一键精修至 V'+target.stage
+  })
+  async function task(action){
+    if(busy)return
+    busy=tools.inert=actions.inert=workspace.inert=true
+    dialog.setAttribute('aria-busy','true')
+    try{await action()}
+    catch(error){status.textContent=error.message}
+    finally{
+      busy=tools.inert=actions.inert=workspace.inert=false
+      dialog.removeAttribute('aria-busy')
+    }
+  }
   async function launchSalon(url){
     const {openSalon}=await import('./portrait-salon.js')
     if(!dialog.open)return
@@ -34,23 +53,24 @@ export function portraitDialog(ctx,modal){
       path=id+'/'
       if(!dialog.open)return discard()
       dialog.style.width='min(1120px,94vw)'
-      Object.assign(frame.style,{width:'100%',height:'64vh',border:'0'})
       photoURL=URL.createObjectURL(photo)
+      tools.append(picker,refine,button('五官拟合与照片贴图',()=>task(detail),'Palette','secondary'),
+        download('baseline.glb','下载原头模'),download('parameters.npz','保存 GNM 参数','gnm-parameters.npz'))
       frame.src='/portrait/'+path+'annotate.html#humanoit'
-      main.replaceChildren(status,actions,frame)
-      status.textContent='可直接自动拟合五官、生成贴图与眼球，或在下方手动标注 11 组点精修鼻翼。'
-      output('baseline.glb','原头模')
-      actions.prepend(button('五官拟合与照片贴图',detail,'ScanFace','primary'))
+      workspace.append(frame)
+      main.replaceChildren(tools,status,actions,workspace)
+      status.textContent='建议先精修并检查白模，再看肤色。下方标注仅用于手动精修鼻翼。发型库使用「五官拟合与照片贴图」。'
+      output('baseline.glb')
     }catch(error){
       run.disabled=file.disabled=false
       status.textContent=error.message
     }
   },'ScanFace','primary')
+  function download(name,label,filename=name){
+    return attr(h('a','secondary',label),{href:'/portrait/'+path+name,download:filename})
+  }
   function output(name,label){
     const url='/portrait/'+path+name
-    const link=h('a','secondary','下载'+label)
-    link.href=url
-    link.download=name
     const fit=button('拟合到当前角色',async()=>{
       try{
         const response=await fetch(url)
@@ -59,67 +79,102 @@ export function portraitDialog(ctx,modal){
         await ctx.customMesh(scan,false,'head')
       }catch(error){status.textContent=error.message}
     },'ScanLine','primary')
-    const params=h('a','secondary','保存 GNM 参数')
-    params.href='/portrait/'+path+'parameters.npz'
-    params.download='gnm-parameters.npz'
-    actions.replaceChildren(link)
+    actions.replaceChildren()
+    if(label)actions.append(download(name,'下载'+label))
     if(ctx.s.engine==='epic')actions.append(fit)
     else actions.append(info('请使用 MetaHuman 身体进行头部拟合。'))
-    actions.append(params)
-    Object.assign(actions.style,{display:'flex',alignItems:'center',gap:'16px',flexWrap:'wrap',marginBottom:'12px'})
+  }
+  function replaceViews(...nodes){
+    dispose?.()
+    dispose=null
+    workspace.replaceChildren(...nodes)
+  }
+  async function inspect(url,stage){
+    const photo=attr(h('img'),{src:photoURL,alt:'参考照片'})
+    const views=div('portrait-views',photo)
+    replaceViews(views)
+    const {preview}=await import('./portrait-preview.js')
+    if(!dialog.open)return
+    const viewer=await preview(views,url,stage)
+    if(!dialog.open)return viewer()
+    dispose=viewer
+    return views
+  }
+  async function stages(){
+    const {stage,key,skin}=target
+    const prefix='V'+stage
+    status.textContent='HumanReconstruct 正在精修至 '+prefix+'，完成后先显示白模。'
+    const report=await submit(path+key)
+    if(!dialog.open)return
+    const base='/portrait/'+path+key+'/'
+    const links=div('portrait-actions')
+    for(const [file,label] of [['white.glb','下载白模 GLB'],['skin.glb','下载肤色 GLB'],['report.json','精修报告']]){
+      if(file==='skin.glb'&&!skin)continue
+      links.append(download(key+'/'+file,label,prefix+'-'+file))
+    }
+    actions.replaceChildren(h('strong','',prefix),links)
+    const views=await inspect(base+'white.glb',report)
+    if(!views)return
+    const switcher=div('choose')
+    const note='拖动旋转，滚轮缩放。单张正面照无法验证侧脸深度。'
+    let current='white'
+    for(const [model,label] of [['white','白模'],['skin','肤色']]){
+      if(model==='skin'&&!skin)continue
+      const option=pressed(button(label,()=>task(async()=>{
+        if(model===current)return
+        status.textContent='正在载入'+label+'模型。'
+        await dispose.switchModel(base+model+'.glb')
+        if(!dialog.open)return
+        current=model
+        for(const child of switcher.children)pressed(child,child===option)
+        status.textContent=prefix+' '+label+'。'+note
+      })),model===current)
+      switcher.append(option)
+    }
+    const cameras=div('choose')
+    for(const [mode,label] of [['photo','原照角度'],[0,'标准正脸'],[45,'45°'],[90,'侧脸']]){
+      if(mode===0&&!dispose.calibrated)continue
+      const option=button(label,()=>dispose.view(mode))
+      cameras.append(option)
+    }
+    actions.insertBefore(cameras,links)
+    if(skin)actions.insertBefore(switcher,cameras)
+    status.textContent=prefix+' 白模。先检查轮廓、五官和面部体积。'+note
   }
   async function detail(){
-    if(busy)return
-    busy=true
     status.textContent='HumanReconstruct 正在拟合五官、投射纹理并生成左右眼球。'
-    try{
-      const metrics=await submit(path+'detail')
-      if(!dialog.open)return
-      const url='/portrait/'+path+'portrait.glb'
-      output('detail.glb','精修网格')
-      actions.prepend(attr(h('a','primary','下载带贴图 GLB'),{href:url,download:'portrait.glb'}))
-      const views=div('')
-      const photo=attr(h('img'),{src:photoURL,alt:'参考照片'})
-      Object.assign(photo.style,{width:'100%',height:'100%',objectFit:'contain'})
-      Object.assign(views.style,{display:'grid',gridTemplateColumns:'1fr 1fr',height:'56vh',gridTemplateRows:'100%',background:'#20232a'})
-      views.append(photo)
-      frame.replaceWith(views)
-      const {preview}=await import('./portrait-preview.js')
-      if(!dialog.open)return
-      dispose=await preview(views,url)
-      if(!dialog.open)return dispose()
-      let generated=false
-      const panel=div('')
-      views.before(panel)
-      const hair=button('打开发型库',async()=>{
-        if(busy)return
-        busy=hair.disabled=true
-        try{
-          if(!generated){
-            status.textContent='正在贴合发际线并加载五种发型。'
-            await submit(path+'hair')
-            if(!dialog.open)return
-            generated=true
-            views.style.height='44vh'
-          }
-          const visible=await dispose.toggleHair('/portrait/'+path+'hair.glb',panel,status)
-          hair.textContent=visible?'隐藏发型':'显示发型'
-          status.textContent='发型库支持拖动旋转和滚轮缩放。下载会保留当前设置，角色拟合只使用头部几何。'
-        }catch(error){status.textContent=error.message}
-        finally{busy=hair.disabled=false}
-      },'ScanFace','primary')
-      actions.prepend(hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
-      status.textContent='拖动旋转，滚轮缩放。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。角色拟合仅使用几何，照片材质和眼球保存在带贴图 GLB 中。'
-    }catch(error){status.textContent=error.message}
-    finally{busy=false}
+    const metrics=await submit(path+'detail')
+    if(!dialog.open)return
+    const url='/portrait/'+path+'portrait.glb'
+    output('detail.glb','精修网格')
+    actions.prepend(download('portrait.glb','下载带贴图 GLB'))
+    const views=await inspect(url)
+    if(!views)return
+    let generated=false
+    const panel=div('')
+    views.before(panel)
+    const hair=button('打开发型库',()=>task(async()=>{
+      if(!generated){
+        status.textContent='正在贴合发际线并加载五种发型。'
+        await submit(path+'hair')
+        if(!dialog.open)return
+        generated=true
+        views.style.height='44vh'
+      }
+      const visible=await dispose.toggleHair('/portrait/'+path+'hair.glb',panel,status)
+      hair.textContent=visible?'隐藏发型':'显示发型'
+      status.textContent='发型库支持拖动旋转和滚轮缩放。下载会保留当前设置，角色拟合只使用头部几何。'
+    }),'ScanFace','primary')
+    actions.prepend(hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
+    status.textContent='常规贴图预览。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。角色拟合仅使用几何，照片材质和眼球保存在带贴图 GLB 中。'
   }
-  async function marks(event){
-    if(!path||busy||event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.type!=='ahmr-marks')return
-    busy=true
-    status.textContent='HumanReconstruct 正在精修鼻翼并检查网格，请稍候。'
-    try{
+  function marks(event){
+    if(!path||!frame.isConnected||event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.type!=='ahmr-marks')return
+    task(async()=>{
+      status.textContent='HumanReconstruct 正在精修鼻翼并检查网格，请稍候。'
       const {changed}=await submit(path+'refine',JSON.stringify(event.data.data))
-      output(changed?'refined.glb':'baseline.glb',changed?'精修头模':'原头模')
+      if(!dialog.open)return
+      output(changed?'refined.glb':'baseline.glb',changed?'精修头模':null)
       status.textContent=changed?'精修完成。请对比调整前后，再决定是否拟合到当前角色。':'没有安全的改善，已保留原头模。'
       const views=div('')
       for(const [name,label] of [['before','调整前'],['after','调整后']]){
@@ -128,9 +183,8 @@ export function portraitDialog(ctx,modal){
         views.append(div('',label,image))
       }
       Object.assign(views.style,{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'12px'})
-      frame.replaceWith(views)
-    }catch(error){status.textContent=error.message}
-    finally{busy=false}
+      replaceViews(views)
+    })
   }
   function discard(){
     if(path)submit(path+'delete').catch(()=>{})

@@ -1,15 +1,18 @@
 // Local editor only. No uploaded name or client-supplied path reaches the filesystem.
 import {execFile} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
+import {lstat,mkdtemp,open,readFile,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {pipeline} from 'node:stream/promises'
 import {fileURLToPath} from 'node:url'
 import {promisify} from 'node:util'
+import {portraitStages} from '../src/portrait/refinement-stages.js'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const envRoot=join(root,'.human-env')
 const execute=promisify(execFile)
+const targets=new Map(portraitStages.map(target=>[target.key,target]))
 const types=new Map([
   ['annotate.html','text/html; charset=utf-8'],['preview.png','image/png'],['reference.png','image/png'],
   ['styled.glb','model/gltf-binary'],['hair.glb','model/gltf-binary'],
@@ -45,6 +48,8 @@ async function refine(dir,marks){
 
 function failure(error,stage){
   const log=error.stderr||''
+  if(targets.has(stage))return error.killed?'分阶段精修超时，请检查可用内存。':
+    '未能完成分阶段精修。请检查 HumanReconstruct 版本与 GNM 环境，原头模仍可下载。'
   if(/403|download|urlopen|HTTP Error/i.test(log))return 'GNM 模型下载失败，请检查 Hugging Face 与 CDN 访问权限。'
   if(/Expected exactly one face/.test(log))return '请换用一张清晰的单人正面照。'
   if(/UnidentifiedImageError|DecompressionBomb|24 megapixels/.test(log))return '请使用 2400 万像素以内的 JPG 或 PNG 静态图。'
@@ -78,7 +83,27 @@ async function hairstyle(dir){
   return JSON.parse(await readFile(join(dir,'hair.json'),'utf8'))
 }
 
-export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hairstyle){
+function refineThrough(dir,stage){
+  return python('gnm','HumanReconstruct','ahmr.portrait_refine',[dir,'--through',String(stage)])
+}
+
+// Publish a stage only after its own complete set of outputs has been written.
+async function stageResult(dir,{key,stage,skin}){
+  const folder=join(dir,key)
+  if(!(await lstat(folder)).isDirectory())throw Error('Missing stage directory')
+  const models=new Map()
+  for(const name of ['report.json','white.glb',...(skin?['skin.glb']:[])]){
+    const path=join(folder,name)
+    const file=await lstat(path)
+    if(!file.isFile()||!file.size)throw Error('Incomplete stage')
+    if(name!=='report.json')models.set(name,path)
+  }
+  const report=JSON.parse(await readFile(join(folder,'report.json'),'utf8'))
+  if(report?.stage!==stage||!Array.isArray(report.stages))throw Error('Invalid stage report')
+  return {models,report}
+}
+
+export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hairstyle,through=refineThrough){
   const jobs=new Map()
   let running=false
   async function discard(id,job){
@@ -100,6 +125,19 @@ export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hai
     const parts=req.url.split('/')
     const id=parts[2],key=parts[3]
     const job=jobs.get(id)
+    const target=targets.get(key)
+    if(req.method==='GET'&&parts.length===5&&job&&target){
+      const result=job.stages.get(target.stage)
+      if(!result)return fail(404,'此版本尚未生成。')
+      if(parts[4]==='report.json')return reply(200,result.report)
+      const filename=result.models.get(parts[4])
+      if(!filename)return fail(404,'文件不可用。')
+      // GLBs can be large. An open handle also survives cleanup during a download.
+      const file=await open(filename,'r').catch(()=>null)
+      if(!file)return fail(404,'文件不可用。')
+      res.writeHead(200,{'Content-Type':'model/gltf-binary'})
+      return pipeline(file.createReadStream(),res).catch(()=>res.destroy())
+    }
     if(req.method==='GET'&&parts.length===4&&job&&types.has(key)){
       const result=['before.png','after.png','refined.glb'].includes(key)
       if(result&&!job.result)return fail(404,'暂无结果。')
@@ -120,12 +158,21 @@ export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hai
       return reply(200,{deleted:true})
     }
     const fresh=req.url==='/portrait/new'
-    if(!fresh&&(!job||parts.length!==4||!['refine','detail','hair'].includes(key)))return fail(404,'任务已过期。')
+    if(!fresh&&(!job||parts.length!==4))return fail(404,'任务已过期。')
+    if(!fresh&&!target&&!['refine','detail','hair'].includes(key))return fail(404,'未知的任务或精修版本。')
     if(running||fresh&&jobs.size>=4)return fail(409,'已有任务在运行或等待处理，请稍后重试。')
     running=true
     let dir
     try{
       if(job)job.active=true
+      if(target){
+        if(!job.stages.has(target.stage)){
+          await through(job.dir,target.stage)
+          job.stages.set(target.stage,await stageResult(job.dir,target))
+        }
+        if(job.remove)return fail(404,'任务已清理。')
+        return reply(200,job.stages.get(target.stage).report)
+      }
       if(key==='hair'){
         if(!job.detail)return fail(409,'请先完成五官拟合。')
         if(!job.hair)job.hair=await groom(job.dir)
@@ -143,7 +190,7 @@ export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hai
         await build(dir)
         if(res.destroyed)return
         const token=randomUUID()
-        const entry={dir}
+        const entry={dir,stages:new Map()}
         entry.timer=setTimeout(()=>discard(token,entry).catch(()=>{}),3600000).unref()
         jobs.set(token,entry)
         dir=null

@@ -63,3 +63,130 @@ test('local portrait jobs isolate inputs, validate origins and release private f
   await assert.rejects(readFile(join(root,'upload')),{code:'ENOENT'})
   assert.equal((await fetch(base+id+'/preview.png')).status,403)
 })
+
+async function stagedJob(t,through,paint,groom){
+  let root
+  const portrait=portraitRoutes(async dir=>{
+    root=dir
+    await mkdir(join(dir,'face'))
+    await writeFile(join(dir,'face','baseline.glb'),'original GNM')
+  },undefined,paint,groom,through)
+  const server=webServer({portrait})
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const origin='http://127.0.0.1:'+server.address().port
+  const base=origin+'/portrait/'
+  const submit=(url,from=origin)=>fetch(url,{method:'POST',headers:{origin:from,'X-Portrait':'1'}})
+  const {id}=await (await fetch(base+'new',{method:'POST',headers:{origin,'X-Portrait':'1'},body:'synthetic'})).json()
+  const job=base+id+'/'
+  const post=(path,from)=>submit(job+path,from)
+  t.after(async()=>{
+    await post('delete')
+    server.close()
+  })
+  return {root,post,get:path=>fetch(job+path)}
+}
+
+async function stageFiles(dir,stage,{reported=stage,skin=stage>=15}={}){
+  const folder=join(dir,'refine-v'+stage)
+  await mkdir(folder,{recursive:true})
+  await writeFile(join(folder,'report.json'),JSON.stringify({stage:reported,stages:[stage]}))
+  await writeFile(join(folder,'white.glb'),'white-'+stage)
+  if(skin)await writeFile(join(folder,'skin.glb'),'skin-'+stage)
+  await writeFile(join(folder,'private.npy'),'unpublished')
+}
+
+test('stages are allowlisted, cache separately, and do not consume the hair input',async t=>{
+  const calls=[]
+  let painted=0
+  const {get,post,root}=await stagedJob(t,async(dir,stage)=>{
+    calls.push(stage)
+    // Even an unexpected extra model must stay private in the white-only stages.
+    await stageFiles(dir,stage,{skin:true})
+  },async dir=>{
+    painted++
+    await writeFile(join(dir,'portrait.glb'),'classic')
+    return {held_out:10}
+  },async dir=>{
+    assert.equal(await readFile(join(dir,'portrait.glb'),'utf8'),'classic')
+    return {components:['hair']}
+  })
+  const target='refine-v18'
+  assert.equal((await post(target,'https://example.org')).status,403)
+  for(const invalid of ['refine-v7','refine-v19','refine-v08','refine-v9.0','refine-v18?path=secret','refine-v8/sub']){
+    assert.equal((await post(invalid)).status,404)
+  }
+  assert.deepEqual(calls,[])
+  assert.equal((await get(target+'/white.glb')).status,404)
+  for(const n of [18,8,9,10,11,12,13,14,15,16,17]){
+    const key='refine-v'+n
+    const expected={stage:n,stages:[n]}
+    for(let i=0;i<2;i++)assert.deepEqual(await (await post(key)).json(),expected)
+    assert.deepEqual(await (await get(key+'/report.json')).json(),expected)
+    const white=await get(key+'/white.glb')
+    assert.match(white.headers.get('cache-control'),/no-store/)
+    assert.equal(white.headers.get('cross-origin-resource-policy'),'same-origin')
+    assert.equal(white.headers.get('content-type'),'model/gltf-binary')
+    assert.equal(await white.text(),'white-'+n)
+    const skin=await get(key+'/skin.glb')
+    if(n>=15)assert.equal(await skin.text(),'skin-'+n)
+    else assert.equal(skin.status,404)
+    assert.equal((await get(key+'/private.npy')).status,404)
+  }
+  assert.deepEqual(calls,[18,8,9,10,11,12,13,14,15,16,17])
+  assert.equal(painted,0)
+  assert.equal((await post('hair')).status,409)
+  assert.equal((await post('detail')).status,200)
+  assert.equal((await post('hair')).status,200)
+  assert.equal(painted,1)
+  assert.equal(await (await get('baseline.glb')).text(),'original GNM')
+  assert.equal(await (await get(target+'/white.glb')).text(),'white-18')
+  assert.equal(await (await get('portrait.glb')).text(),'classic')
+  assert.equal((await post('delete')).status,200)
+  assert.equal((await get(target+'/white.glb')).status,403)
+  await assert.rejects(readFile(join(root,target,'white.glb')),{code:'ENOENT'})
+})
+
+test('failed, mismatched, or incomplete stages stay private and can be retried',async t=>{
+  let attempts=0
+  const {get,post,root}=await stagedJob(t,async(dir,n)=>{
+    if(++attempts===1)throw Object.assign(Error('failed'),{stderr:'AHMR: '+dir})
+    if(attempts===2)return stageFiles(dir,n,{skin:false})
+    await stageFiles(dir,n,{reported:attempts===3?8:n})
+  })
+  for(let i=0;i<3;i++){
+    const failed=await post('refine-v18')
+    assert.equal(failed.status,422)
+    assert.equal((await failed.text()).includes(root),false)
+    assert.equal((await get('refine-v18/white.glb')).status,404)
+    assert.equal((await get('refine-v18/report.json')).status,404)
+  }
+  assert.equal((await post('refine-v18')).status,200)
+  assert.equal(await (await get('refine-v18/skin.glb')).text(),'skin-18')
+  assert.equal(attempts,4)
+})
+
+test('a running stage holds the job lock and defers deletion until completion',async t=>{
+  const started=Promise.withResolvers(),done=Promise.withResolvers()
+  const {get,post,root}=await stagedJob(t,async(dir,n)=>{
+    await stageFiles(dir,n)
+    started.resolve()
+    await done.promise
+  })
+  const pending=post('refine-v8')
+  await started.promise
+  try{
+    assert.equal((await get('refine-v8/white.glb')).status,404)
+    assert.equal((await post('refine-v17')).status,409)
+    assert.equal((await post('detail')).status,409)
+    assert.equal((await post('delete')).status,200)
+    assert.equal((await get('refine-v8/white.glb')).status,403)
+    assert.equal(await readFile(join(root,'upload'),'utf8'),'synthetic')
+  }finally{done.resolve()}
+  assert.equal((await pending).status,404)
+  for(let i=0;i<100;i++){
+    try{await readFile(join(root,'upload'))}
+    catch(error){assert.equal(error.code,'ENOENT');return}
+    await new Promise(resolve=>setTimeout(resolve,10))
+  }
+  assert.fail('Deleted job was not cleaned up')
+})

@@ -2,12 +2,18 @@ import * as THREE from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 
-export async function preview(views,url){
+async function loadHead(url){
   const response=await fetch(url)
-  if(!response.ok)throw Error('无法读取贴图模型。')
-  const {scene:head}=await new GLTFLoader().parseAsync(await response.arrayBuffer(),'')
+  if(!response.ok)throw Error('无法读取模型，请检查任务是否已过期。')
+  return (await new GLTFLoader().parseAsync(await response.arrayBuffer(),'')).scene
+}
+
+export async function preview(views,url,stage){
+  let head=await loadHead(url)
   const scene=new THREE.Scene()
-  scene.add(head)
+  const orientation=new THREE.Group()
+  orientation.add(head)
+  scene.add(orientation)
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
   const canvas=renderer.domElement
@@ -37,7 +43,8 @@ export async function preview(views,url){
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(!w||!h)return
-    const size=library?Math.max(.204,.18*h/w):Math.max(.14,.115*h/w)
+    const width=stage ? .14 : .115
+    const size=library?Math.max(.204,.18*h/w):Math.max(.14,width*h/w)
     Object.assign(camera,{left:-size*w/h,right:size*w/h,top:size,bottom:-size})
     camera.updateProjectionMatrix()
     renderer.setSize(w,h,false)
@@ -50,14 +57,14 @@ export async function preview(views,url){
     root.traverse(obj=>{
       if(!obj.isMesh)return
       obj.geometry.dispose()
-      obj.material.map?.dispose()
-      obj.material.normalMap?.dispose()
-      obj.material.roughnessMap?.dispose()
-      if(obj.material.metalnessMap!==obj.material.roughnessMap)obj.material.metalnessMap?.dispose()
-      obj.material.dispose()
+      for(const material of [obj.material].flat()){
+        for(const value of new Set(Object.values(material)))if(value?.isTexture)value.dispose()
+        material.dispose()
+      }
     })
   }
   function dispose(){
+    if(closed)return
     closed=true
     cancelAnimationFrame(frame)
     observer.disconnect()
@@ -66,6 +73,37 @@ export async function preview(views,url){
     library?.dispose()
     release(scene)
     renderer.dispose()
+    renderer.forceContextLoss()
+  }
+  // GNM exports row vectors in the photo pose. R * v as a column
+  // gives the same standard frontal coordinates as v @ R.T in Python.
+  const rotation=stage?.photo_rotation
+  dispose.calibrated=Array.isArray(rotation)&&rotation.length===3&&rotation.every(
+    row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite))
+  dispose.view=mode=>{
+    orientation.quaternion.identity()
+    if(mode!=='photo'&&dispose.calibrated){
+      const matrix=new THREE.Matrix4().set(...rotation[0],0,...rotation[1],0,...rotation[2],0,0,0,0,1)
+      orientation.quaternion.setFromRotationMatrix(matrix).normalize()
+    }
+    const photo=mode==='photo'
+    const radians=THREE.MathUtils.degToRad(photo?0:mode)
+    controls.target.set(photo ? .005 : 0,.007,0)
+    camera.position.set(controls.target.x+.65*Math.sin(radians),.007,.65*Math.cos(radians))
+    camera.zoom=1
+    camera.updateProjectionMatrix()
+    controls.update()
+    render()
+  }
+  // Swap only the displayed mesh. Keep camera pose and zoom for inspection.
+  dispose.switchModel=async url=>{
+    const next=await loadHead(url)
+    if(closed)return release(next)
+    orientation.remove(head)
+    release(head)
+    head=next
+    orientation.add(head)
+    render()
   }
   dispose.toggleHair=async (url,panel,status)=>{
     if(!library){
