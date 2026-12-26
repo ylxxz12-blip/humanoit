@@ -1,10 +1,26 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
 import {makeLight} from '../../src/studio/rig-light.js'
 import {resolvePipeline} from '../../src/studio/preview-pipelines.js'
 import {Scene,Vector3} from 'three'
-import {portraitCamera,bindPortraitLook} from '../../src/app/auto-align/portrait-sampler.js'
 import {cameraForReference} from '../../src/app/reference-camera.js'
+
+// Projection and light checks use a synthetic subject. Loading the full figure
+// or project store here would require a private character pack at import time.
+const unused=new Map([
+  [import.meta.resolve('../../src/studio/figure.js'),'createFigure'],
+  [import.meta.resolve('../../src/studio/stage.js'),'keepFrame'],
+  [import.meta.resolve('../../src/app/storage.js'),'getAsset']
+])
+const hooks=registerHooks({load(url,ctx,next){
+  const name=unused.get(url)
+  if(!name)return next(url,ctx)
+  return {format:'module',shortCircuit:true,
+    source:`export function ${name}(){throw Error('Unexpected call to ${name}')}`}
+}})
+const {portraitCamera,bindPortraitLook}=await import('../../src/app/auto-align/portrait-sampler.js')
+hooks.deregister()
 
 // Independent board-space transform including the CSS reference rotation,
 // the non-square effective detector pixels, and its optional fallback flip.
