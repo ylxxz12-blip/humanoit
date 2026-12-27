@@ -281,3 +281,24 @@ test('shared atlas receives occlusion-aware photos and local color, survives GLB
   assert.deepEqual(reset.bin.slice(0,bytes.length),bytes)
   assert.throws(()=>readPNG(new Uint8Array(60)))
 })
+
+test('neutral transfer bindings follow the resting triangle and iris edits exactly once',async()=>{
+  const original=fixture({modify:json=>{
+    // Halfway along a triangle edge. Only its second vertex moves.
+    const point=[-.015,-.0445,.124]
+    json.scenes[0].extras={portraitFit:{version:1,landmarksM:Array(68).fill(point),
+      irises:{left:{radiusMm:6,srgb:[30,18,14]},right:{radiusMm:5,srgb:[35,20,18]}}}}
+    json.meshes[1].primitives[0].attributes.TEXCOORD_0=3
+  }})
+  const fit=bytes=>chunks(bytes).json.scenes[0].extras.portraitFit
+  const h=await openHead(original),s=structuredClone(h.state)
+  s.lock=false;s.pose=1;s.strength=.75
+  s.form.irisSize=[10,10];s.values.noseTip=.5
+  const baked=h.bake(s),binding=fit(baked)
+  assert.ok(Math.abs(binding.landmarksM[30][2]-.12425)<1e-7)
+  assert.ok(Math.abs(binding.irises.left.radiusMm-6.6)<1e-7)
+  assert.equal(binding.irises.right.radiusMm,5.5)
+  const reopened=await openHead(baked)
+  assert.deepEqual(reopened.bake(reopened.state),baked)
+  assert.deepEqual(fit(reopened.bake(reopened.initial)),fit(original))
+})

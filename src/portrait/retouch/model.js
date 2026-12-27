@@ -1,3 +1,4 @@
+import {updateFit} from './fit.js'
 import {iris} from './forms.js'
 import {textureTools} from './texture.js'
 import {calibratedView,writeCameras} from './calibration.js'
@@ -279,6 +280,7 @@ export async function openHead(input,photos=new Map()){
       entry.colorOffset=cursor
       doc.images[imageId].bufferView=backup(baked)
     }
+    updateFit(doc,entry,saved,base,triangles,result.positions,parts,streams)
     writeCameras(doc,views,state,entry,saved)
     doc.extras.humanoitRetouch=entry
     doc.buffers[0].byteLength=length
