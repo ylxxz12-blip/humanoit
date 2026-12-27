@@ -55,6 +55,7 @@ function failure(error,stage){
   if(/UnidentifiedImageError|DecompressionBomb|24 megapixels/.test(log))return '请使用 2400 万像素以内的 JPG 或 PNG 静态图。'
   if(error.code==='ENOENT')return '未找到 Python 环境或项目，请检查三个仓库和 .human-env。'
   if(error.killed)return '处理超时，请检查模型缓存与可用内存。'
+  if(stage==='static-hair')return '未能重建静态盘发。请确认正面照中发际线和两侧发型清楚，并检查 HumanReconstruct 版本。原头模仍可下载。'
   if(stage==='hair')return '无法生成后梳发型，请使用发际线清楚、深色头发的正面照。'
   if(stage==='detail')return '精修失败，请确认双眼睁开、五官清晰且完整入镜，并检查 GNM 环境。'
   const reason=log.match(/^AHMR: ([^\n]+)/m)?.[1]
@@ -87,23 +88,44 @@ function refineThrough(dir,stage){
   return python('gnm','HumanReconstruct','ahmr.portrait_refine',[dir,'--through',String(stage)])
 }
 
-// Publish a stage only after its own complete set of outputs has been written.
-async function stageResult(dir,{key,stage,skin}){
-  const folder=join(dir,key)
+function staticHair(dir,stage,out){
+  return python('gnm','HumanReconstruct','ahmr.static_hair',['--job',dir,'--stage',stage,'--out',out])
+}
+
+// Publish a result only after its own complete set of outputs has been written.
+async function readResult(folder,metadata,files){
   if(!(await lstat(folder)).isDirectory())throw Error('Missing stage directory')
   const models=new Map()
-  for(const name of ['report.json','white.glb',...(skin?['skin.glb']:[])]){
+  for(const name of [metadata,...files]){
     const path=join(folder,name)
     const file=await lstat(path)
     if(!file.isFile()||!file.size)throw Error('Incomplete stage')
-    if(name!=='report.json')models.set(name,path)
+    if(name!==metadata)models.set(name,path)
   }
-  const report=JSON.parse(await readFile(join(folder,'report.json'),'utf8'))
-  if(report?.stage!==stage||!Array.isArray(report.stages))throw Error('Invalid stage report')
-  return {models,report}
+  return {models,metadata,report:JSON.parse(await readFile(join(folder,metadata),'utf8'))}
 }
 
-export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hairstyle,through=refineThrough){
+async function stageResult(dir,{key,stage,skin}){
+  const result=await readResult(join(dir,key),'report.json',skin?['white.glb','skin.glb']:['white.glb'])
+  if(result.report?.stage!==stage||!Array.isArray(result.report.stages))throw Error('Invalid stage report')
+  return result
+}
+
+async function hairResult(dir,stage,generate){
+  // Keep each fit independent of the legacy hair library and of incomplete attempts.
+  const out=await mkdtemp(join(dir,'static-hair-'))
+  try{
+    await generate(dir,stage,out)
+    const result=await readResult(out,'hair.json',['hair.glb','styled.glb'])
+    if(result.report?.stage!==stage)throw Error('Mismatched hair result')
+    return result
+  }catch(error){
+    await rm(out,{recursive:true,force:true})
+    throw error
+  }
+}
+
+export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hairstyle,through=refineThrough,fitHair=staticHair){
   const jobs=new Map()
   let running=false
   async function discard(id,job){
@@ -126,11 +148,13 @@ export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hai
     const id=parts[2],key=parts[3]
     const job=jobs.get(id)
     const target=targets.get(key)
-    if(req.method==='GET'&&parts.length===5&&job&&target){
-      const result=job.stages.get(target.stage)
+    const hairStage=key==='static-hair'&&(parts[4]==='detail'||targets.has(parts[4]))?parts[4]:null
+    if(req.method==='GET'&&job&&((target&&parts.length===5)||(hairStage&&parts.length===6))){
+      const result=hairStage?job.staticHair.get(hairStage):job.stages.get(target.stage)
       if(!result)return fail(404,'此版本尚未生成。')
-      if(parts[4]==='report.json')return reply(200,result.report)
-      const filename=result.models.get(parts[4])
+      const name=parts.at(-1)
+      if(name===result.metadata)return reply(200,result.report)
+      const filename=result.models.get(name)
       if(!filename)return fail(404,'文件不可用。')
       // GLBs can be large. An open handle also survives cleanup during a download.
       const file=await open(filename,'r').catch(()=>null)
@@ -158,13 +182,23 @@ export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hai
       return reply(200,{deleted:true})
     }
     const fresh=req.url==='/portrait/new'
-    if(!fresh&&(!job||parts.length!==4))return fail(404,'任务已过期。')
-    if(!fresh&&!target&&!['refine','detail','hair'].includes(key))return fail(404,'未知的任务或精修版本。')
+    if(!fresh&&(!job||parts.length!==(hairStage?5:4)))return fail(404,'任务已过期或路径无效。')
+    if(!fresh&&!target&&!hairStage&&!['refine','detail','hair'].includes(key))return fail(404,'未知的任务或精修版本。')
     if(running||fresh&&jobs.size>=4)return fail(409,'已有任务在运行或等待处理，请稍后重试。')
     running=true
     let dir
     try{
       if(job)job.active=true
+      if(hairStage){
+        const ready=hairStage==='detail'?job.detail:job.stages.has(targets.get(hairStage).stage)
+        if(!ready)return fail(409,'请先完成相应版本的头模精修。')
+        if(!job.staticHair.has(hairStage)){
+          const result=await hairResult(job.dir,hairStage,fitHair)
+          if(job.remove)return fail(404,'任务已清理。')
+          job.staticHair.set(hairStage,result)
+        }
+        return reply(200,job.staticHair.get(hairStage).report)
+      }
       if(target){
         if(!job.stages.has(target.stage)){
           await through(job.dir,target.stage)
@@ -190,7 +224,7 @@ export function portraitRoutes(build=prepare,solve=refine,paint=detail,groom=hai
         await build(dir)
         if(res.destroyed)return
         const token=randomUUID()
-        const entry={dir,stages:new Map()}
+        const entry={dir,stages:new Map(),staticHair:new Map()}
         entry.timer=setTimeout(()=>discard(token,entry).catch(()=>{}),3600000).unref()
         jobs.set(token,entry)
         dir=null

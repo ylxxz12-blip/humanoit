@@ -7,6 +7,9 @@
 .portrait-actions .choose button[aria-pressed="true"]{background:var(--paper);color:var(--ink);box-shadow:var(--pg-field-shadow)}
 .portrait-actions a{color:var(--accent);padding-inline:5px;font-size:12px}
 .portrait-actions[inert]{opacity:.6}
+.portrait-actions .choose[hidden]{display:none}
+.portrait-bun{margin:0 0 10px}
+.portrait-bun>.hint{flex:1 1 290px}
 .portrait-workspace iframe{display:block;width:100%;height:60vh;border:0}
 .portrait-views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:100%;height:54vh;background:#20232a;overflow:hidden;border-radius:8px}
 .portrait-views img{width:100%;height:100%;object-fit:contain}

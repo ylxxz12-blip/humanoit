@@ -1,13 +1,13 @@
 // Exercise the built local editor with only synthetic photo and GLB data.
 import assert from 'node:assert/strict'
-import {access,mkdir,readdir,writeFile} from 'node:fs/promises'
+import {access,mkdir,readdir,readFile,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import {portraitRoutes} from '../portrait.mjs'
 import {linearPng} from '../../src/platform/linear-png.js'
 import {webServer} from '../../deploy/web.mjs'
 
-function triangle(color,texture=false,expressions=false,local=false){
+function triangle(color,{texture=false,expressions=false,local=false,hair=false}={}){
   const positions=new Float32Array([-.05,-.04,0,.05,-.04,0,0,.07,.10])
   let bytes=Buffer.concat([Buffer.from(positions.buffer),Buffer.from([0,0,1,0,2,0,0,0])])
   const doc={
@@ -19,6 +19,12 @@ function triangle(color,texture=false,expressions=false,local=false){
     buffers:[{byteLength:bytes.length}],bufferViews:[{buffer:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],
     accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[-.05,-.04,0],max:[.05,.07,.10]},
       {bufferView:1,componentType:5123,count:3,type:'SCALAR'}]
+  }
+  if(hair){
+    doc.nodes=[{mesh:0,name:'Hair.Crown',translation:[0,.055,.006]}]
+    doc.scenes[0].nodes=[0]
+    doc.meshes[0].name='Hair.Crown'
+    doc.materials[0].name='Hair.Crown'
   }
   if(texture){
     const image=linearPng(Uint8Array.of(200,150,120),1,1,3)
@@ -69,9 +75,11 @@ function triangle(color,texture=false,expressions=false,local=false){
     text,words(bytes.length,0x004e4942),bytes])
 }
 
-const white=triangle([.8,.8,.8,1],false,true),skin=triangle([.9,.3,.2,1],true,true)
+const white=triangle([.8,.8,.8,1],{expressions:true})
+const skin=triangle([.9,.3,.2,1],{texture:true,expressions:true})
+const crown=triangle([.12,.05,.02,1],{hair:true})
 let root
-const calls=[]
+const calls=[],bunCalls=[]
 const portrait=portraitRoutes(async dir=>{
   root=dir
   await mkdir(join(dir,'face'))
@@ -80,7 +88,10 @@ const portrait=portraitRoutes(async dir=>{
   calls.push('detail')
   await writeFile(join(dir,'portrait.glb'),skin)
   return {held_out:2,held_out_before_px:2,held_out_after_px:1}
-},undefined,async(dir,stage)=>{
+},async dir=>{
+  await writeFile(join(dir,'hair.glb'),crown)
+  return {styles:5}
+},async(dir,stage)=>{
   calls.push(stage)
   const folder=join(dir,'refine-v'+stage)
   await mkdir(folder)
@@ -90,6 +101,11 @@ const portrait=portraitRoutes(async dir=>{
     stage,stages:[stage],photo_rotation:[[1,0,0],[0,1,0],[0,0,1]],
     transfer_marks_m:[[0,0,.036]]
   }))
+},async(dir,stage,out)=>{
+  bunCalls.push(stage)
+  await writeFile(join(out,'hair.glb'),crown)
+  await writeFile(join(out,'styled.glb'),stage==='refine-v8'?white:skin)
+  await writeFile(join(out,'hair.json'),JSON.stringify({stage,version:1,warnings:[]}))
 })
 // By default mount the compiled dialog directly. This keeps the test usable
 // without an installed character package and avoids a full body material bake.
@@ -200,11 +216,42 @@ try{
   await gaze.press('Home')
   assert.equal(await gaze.inputValue(),'-100')
   await gaze.press('End')
+  const canvas=dialog.locator('.portrait-views canvas')
+  assert.deepEqual(bunCalls,[])
+  await text('45°').click()
+  const original=await canvas.screenshot()
+  await text('按原照生成盘发').click()
+  await idle()
+  assert.deepEqual(bunCalls,['refine-v18'])
+  assert(await text('隐藏盘发').isVisible())
+  assert(await canvas.evaluate(el=>!!el.style.backgroundColor))
+  assert(!(await canvas.screenshot()).equals(original))
+  await text('隐藏盘发').click()
+  await idle()
+  assert(!await canvas.evaluate(el=>!!el.style.backgroundColor))
+  assert((await canvas.screenshot()).equals(original))
+  await text('显示盘发').click()
   await text('肤色').click()
   await idle()
   assert.equal(await smile.inputValue(),'100')
   assert.equal(await gaze.inputValue(),'100')
-  const canvas=dialog.locator('.portrait-views canvas')
+  const withHair=await canvas.screenshot()
+  await text('隐藏盘发').click()
+  await idle()
+  assert(!(await canvas.screenshot()).equals(withHair))
+  await text('显示盘发').click()
+  await idle()
+  assert((await canvas.screenshot()).equals(withHair))
+  assert.equal(requests.filter(url=>url.endsWith('/static-hair/refine-v18/hair.glb')).length,1)
+  async function download(label,file){
+    const [result]=await Promise.all([page.waitForEvent('download'),text(label).click()])
+    assert.equal(result.suggestedFilename(),file)
+    return readFile(await result.path())
+  }
+  assert.deepEqual(await download('下载单独盘发','V18-hair.glb'),crown)
+  assert.deepEqual(await download('下载带发肤色头模','V18-styled.glb'),skin)
+  assert.equal(JSON.parse(await download('发型报告','V18-hair.json')).stage,'refine-v18')
+  await text('原照角度').click()
   const posed=await canvas.screenshot()
   await text('查看中性').click()
   const neutral=await canvas.screenshot()
@@ -240,8 +287,27 @@ try{
   assert.equal(await text('下载肤色 GLB').count(),0)
   assert.equal(await dialog.getByRole('slider').count(),0)
   assert.equal(await text('下载白模 GLB').getAttribute('download'),'V8-white.glb')
+  assert.equal(await text('下载单独盘发').count(),0)
+  await text('按原照生成盘发').click()
+  await idle()
+  assert.deepEqual(await download('下载带发白模','V8-styled.glb'),white)
   await text('五官拟合与照片贴图').click()
   await text('打开发型库').waitFor()
+  await text('侧脸').click()
+  await text('按原照生成盘发').click()
+  await idle()
+  assert.deepEqual(bunCalls,['refine-v18','refine-v8','detail'])
+  const profile=await canvas.screenshot()
+  await text('打开发型库').click()
+  await idle()
+  assert(await text('显示盘发').isVisible())
+  assert(await dialog.locator('.groom-panel').isVisible())
+  await text('显示盘发').click()
+  await idle()
+  assert(await text('显示发型').isVisible())
+  assert(await dialog.locator('.groom-panel').isHidden())
+  assert((await canvas.screenshot()).equals(profile))
+  console.log('Independent photo bun, staged downloads, skin, pose and preset library switching passed')
   await choose.selectOption('refine-v18')
   await text('一键精修至 V18').click()
   await idle()
@@ -270,7 +336,8 @@ try{
     const count=requests.length
     await page.evaluate(()=>window.openPortrait())
     const upload=dialog.getByLabel('本地人像 GLB')
-    const local={name:'head.glb',mimeType:'model/gltf-binary',buffer:triangle([1,1,1,1],true,true,true)}
+    const local={name:'head.glb',mimeType:'model/gltf-binary',
+      buffer:triangle([1,1,1,1],{texture:true,expressions:true,local:true})}
     await upload.setInputFiles(local)
     await idle()
     const light=dialog.getByLabel('灯光和材质')

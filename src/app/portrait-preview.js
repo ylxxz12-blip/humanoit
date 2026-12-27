@@ -5,6 +5,28 @@ import {portraitCamera,portraitRotation,setPortraitView} from '../portrait/previ
 import {previewLights,previewSurfaces} from '../portrait/preview-studio.js'
 import {expressPortrait,portraitWeights} from '../portrait/preview-expressions.js'
 
+// Fit both the original photo pose and upright turns. Keep this framing
+// when the hair is hidden so before/after comparisons stay aligned.
+function hairBounds(root,framing,rotation){
+  const point=new THREE.Vector3(),upright=rotation?.clone().transpose()
+  const center=framing?.centerY??.007
+  let height=0,width=0
+  root.updateMatrixWorld(true)
+  root.traverse(mesh=>{
+    if(!mesh.isMesh)return
+    const positions=mesh.geometry.attributes.position
+    for(let i=0;i<positions.count;i++){
+      point.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld)
+      height=Math.max(height,Math.abs(point.y-center))
+      width=Math.max(width,Math.abs(point.x))
+      if(upright)point.applyMatrix3(upright)
+      height=Math.max(height,Math.abs(point.y-center))
+      width=Math.max(width,Math.hypot(point.x,point.z))
+    }
+  })
+  return {height:height+.01,width:width+.01}
+}
+
 async function loadHead(url){
   if(url instanceof Blob){
     const bytes=await url.arrayBuffer()
@@ -43,6 +65,10 @@ export async function preview(views,url,stage){
   renderer.setPixelRatio(THREE.MathUtils.clamp(devicePixelRatio,1.5,2))
   const canvas=renderer.domElement
   Object.assign(canvas.style,{width:'100%',height:'100%',minWidth:'0'})
+  // Dark flyaways disappear against the editor's navy backdrop. Keep the
+  // brighter canvas local to updos, including a reopened combined GLB.
+  const hairBackdrop='#abb2bc'
+  if(head.children.some(node=>/^Hair[._]?Sweep$/.test(node.name)))canvas.style.backgroundColor=hairBackdrop
   views.append(canvas)
   const camera=new THREE.OrthographicCamera(-1,1,1,-1,.01,3)
   const controls=new OrbitControls(camera,canvas)
@@ -68,14 +94,15 @@ export async function preview(views,url,stage){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(!w||!h)return
     const width=stage ? .14 : .115
-    const size=library?Math.max(.204,.18*h/w):framing?
+    const base=library?.root.visible?Math.max(.204,.18*h/w):framing?
       framing.orthoScale*.5*Math.max(1,framing.aspect*h/w):Math.max(.14,width*h/w)
+    const size=bounds?Math.max(base,bounds.height,bounds.width*h/w):base
     Object.assign(camera,{left:-size*w/h,right:size*w/h,top:size,bottom:-size})
     camera.updateProjectionMatrix()
     renderer.setSize(w,h,false)
     render()
   }
-  let library,removePanel,closed=false
+  let library,removePanel,bun,bunSurfaces,bounds,closed=false
   const observer=new ResizeObserver(resize)
   observer.observe(canvas)
   function release(root){
@@ -96,6 +123,7 @@ export async function preview(views,url,stage){
     controls.dispose()
     removePanel?.()
     library?.dispose()
+    bunSurfaces?.dispose()
     surfaces.dispose()
     lights.dispose()
     release(scene)
@@ -115,6 +143,7 @@ export async function preview(views,url,stage){
     studio=mode
     lights.show(mode)
     surfaces.show(mode)
+    bunSurfaces?.show(mode)
     render()
   }
   dispose.defaults=portraitWeights(head)
@@ -139,6 +168,37 @@ export async function preview(views,url,stage){
     scene.add(head)
     dispose.express(weights)
   }
+  // The reconstructed bun is in head space. Keep it outside the editable
+  // head and its blend shapes, including during white/skin swaps.
+  dispose.toggleBun=async url=>{
+    if(!bun){
+      const {head:hair}=await loadHead(url)
+      if(closed)return release(hair)
+      bounds=hairBounds(hair,framing,rotation)
+      bun=hair
+      bunSurfaces=previewSurfaces(bun)
+      bunSurfaces.show(studio)
+      scene.add(bun)
+      resize()
+    }else bun.visible=!bun.visible
+    canvas.style.backgroundColor=bun.visible?hairBackdrop:''
+    render()
+    return bun.visible
+  }
+  // The preset library has its own framing and angles. Restore the photo
+  // view (including user zoom and pan) when returning to the head.
+  function saveView(){
+    const position=camera.position.clone(),up=camera.up.clone(),zoom=camera.zoom
+    const target=controls.target.clone()
+    return ()=>{
+      camera.position.copy(position)
+      camera.up.copy(up)
+      camera.zoom=zoom
+      controls.target.copy(target)
+      controls.update()
+    }
+  }
+  let restoreHead,restoreLibrary
   dispose.toggleHair=async (url,panel,status)=>{
     if(!library){
       const {hairLibrary,controlsForHair}=await import('./portrait-hair.js')
@@ -158,13 +218,21 @@ export async function preview(views,url,stage){
       const clear=controlsForHair(panel,library,angle,status)
       const unbind=library.motion.bind(canvas,camera,panel)
       removePanel=()=>{unbind();clear()}
+      restoreHead=saveView()
       camera.zoom=1
-      resize()
       angle(0)
-    }else library.root.visible=!library.root.visible
+    }else if(library.root.visible){
+      library.root.visible=false
+      restoreLibrary=saveView()
+      restoreHead()
+    }else{
+      library.root.visible=true
+      restoreHead=saveView()
+      restoreLibrary()
+    }
     panel.hidden=!library.root.visible
     if(panel.hidden)library.motion.stop()
-    render()
+    resize()
     return library.root.visible
   }
   return dispose

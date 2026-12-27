@@ -128,7 +128,7 @@ export function portraitDialog(ctx,modal){
       frame.src='/portrait/'+path+'annotate.html#humanoit'
       workspace.append(frame)
       main.replaceChildren(tools,status,actions,workspace)
-      status.textContent='建议先精修并检查白模，再看肤色。下方标注仅用于手动精修鼻翼。发型库使用「五官拟合与照片贴图」。'
+      status.textContent='先精修并检查白模，再看肤色和原照盘发。下方标注仅用于手动精修鼻翼。发型库使用「五官拟合与照片贴图」。'
       output('baseline.glb')
       if(vam)await task(async()=>{
         const result=await stages()
@@ -200,6 +200,40 @@ export function portraitDialog(ctx,modal){
     nativeFit(viewer)
     return views
   }
+  function cameraButtons(){
+    const cameras=div('choose')
+    for(const [mode,label] of [['photo','原照角度'],[0,'标准正脸'],[45,'45°'],[90,'侧脸']]){
+      if(mode==='photo'&&!dispose.calibrated)continue
+      cameras.append(button(label,()=>dispose.view(mode)))
+    }
+    return cameras
+  }
+  function staticBun(views,key,prefix,skin,hideLibrary){
+    const viewer=dispose,folder='static-hair/'+key
+    const control=button('按原照生成盘发',()=>task(toggleBun),'Brush','secondary')
+    const row=div('portrait-actions portrait-bun',control,
+      info('静态发型适合深色盘发正面照。单照只能估计后脑和发髻，头顶裁切处会自动补全。'))
+    views.before(row)
+    let generated=false,visible=false
+    async function toggleBun(){
+      if(!generated){
+        status.textContent='正在根据原照估计发际线、头顶高度、两侧蓬松度、鬓角和发髻。'
+        await submit(path+folder)
+        if(!dialog.open)return
+        generated=true
+        row.append(div('portrait-actions',
+          download(folder+'/hair.glb','下载单独盘发',prefix+'-hair.glb'),
+          download(folder+'/styled.glb',skin?'下载带发肤色头模':'下载带发白模',prefix+'-styled.glb'),
+          download(folder+'/hair.json','发型报告',prefix+'-hair.json')))
+      }
+      visible=await viewer.toggleBun('/portrait/'+path+folder+'/hair.glb')
+      if(!dialog.open)return
+      control.querySelector('span').textContent=visible?'隐藏盘发':'显示盘发'
+      if(visible)await hideLibrary?.()
+      status.textContent=visible?'可切换正脸、45° 和侧脸检查发型。静态盘发单独导出，不会写入 VaM 角色包。':'已隐藏盘发，保留当前表情和视角。'
+    }
+    return async()=>{if(visible)await toggleBun()}
+  }
   async function stages(){
     const {stage,key,skin}=target
     const prefix='V'+stage
@@ -231,12 +265,8 @@ export function portraitDialog(ctx,modal){
       })),model===current)
       switcher.append(option)
     }
-    const cameras=div('choose')
-    for(const [mode,label] of [['photo','原照角度'],[0,'标准正脸'],[45,'45°'],[90,'侧脸']]){
-      if(mode===0&&!dispose.calibrated)continue
-      const option=button(label,()=>dispose.view(mode))
-      cameras.append(option)
-    }
+    const cameras=cameraButtons()
+    staticBun(views,key,prefix,skin)
     actions.insertBefore(button('面部精修',()=>retouch(base+current+'.glb',prefix+'-'+current),'SlidersHorizontal','primary'),links)
     actions.insertBefore(cameras,links)
     if(skin)actions.insertBefore(switcher,cameras)
@@ -254,20 +284,29 @@ export function portraitDialog(ctx,modal){
     if(!views)return
     let generated=false
     const panel=div('')
+    panel.hidden=true
     views.before(panel)
-    const hair=button('打开发型库',()=>task(async()=>{
+    const cameras=cameraButtons()
+    const hideBun=staticBun(views,'detail','portrait',true,async()=>{
+      if(!panel.hidden)await toggleLibrary()
+    })
+    const hair=button('打开发型库',()=>task(toggleLibrary),'ScanFace','primary')
+    async function toggleLibrary(){
       if(!generated){
         status.textContent='正在贴合发际线并加载五种发型。'
         await submit(path+'hair')
         if(!dialog.open)return
         generated=true
-        views.style.height='44vh'
       }
       const visible=await dispose.toggleHair('/portrait/'+path+'hair.glb',panel,status)
-      hair.textContent=visible?'隐藏发型':'显示发型'
+      if(!dialog.open)return
+      if(visible)await hideBun()
+      views.style.height=visible?'44vh':''
+      cameras.hidden=visible
+      hair.querySelector('span').textContent=visible?'隐藏发型':'显示发型'
       status.textContent='发型库支持拖动旋转和滚轮缩放。角色拟合保留当前角色的发型。'
-    }),'ScanFace','primary')
-    actions.prepend(button('面部精修',()=>retouch(url,'portrait'),'SlidersHorizontal','primary'),hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
+    }
+    actions.prepend(button('面部精修',()=>retouch(url,'portrait'),'SlidersHorizontal','primary'),hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'),cameras)
     status.textContent='常规贴图预览。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。使用下方拟合按钮可同步贴图和虹膜参数。'
   }
   const local=attr(h('input'),{type:'file',accept:'.glb',hidden:'','aria-label':'本地人像 GLB'})
