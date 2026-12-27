@@ -25,15 +25,16 @@ async function loadHead(url){
       if(!/^(blob:|data:)/i.test(uri))throw Error('本地预览只支持内嵌资源的 GLB。')
       return uri
     })
-    return (await new GLTFLoader(manager).parseAsync(bytes,'')).scene
+    return {head:(await new GLTFLoader(manager).parseAsync(bytes,'')).scene,bytes}
   }
   const response=await fetch(url)
   if(!response.ok)throw Error('无法读取模型，请检查任务是否已过期。')
-  return (await new GLTFLoader().parseAsync(await response.arrayBuffer(),'')).scene
+  const bytes=await response.arrayBuffer()
+  return {head:(await new GLTFLoader().parseAsync(bytes,'')).scene,bytes}
 }
 
 export async function preview(views,url,stage){
-  let head=await loadHead(url)
+  let {head,bytes}=await loadHead(url)
   const scene=new THREE.Scene()
   scene.add(head)
   const framing=portraitCamera(stage?.portraitCamera??head.userData.portraitCamera)
@@ -101,6 +102,9 @@ export async function preview(views,url,stage){
     renderer.dispose()
     renderer.forceContextLoss()
   }
+  // Keep the reviewed GLB and pose together, including after a white/skin
+  // switch. Fitting never relies on a second fetch or a filename match.
+  dispose.fitInput=()=>head.userData.portraitFit?.version===1?{head,bytes}:null
   dispose.calibrated=!!rotation
   dispose.view=mode=>{
     setPortraitView(camera,controls.target,mode,framing,rotation)
@@ -123,12 +127,13 @@ export async function preview(views,url,stage){
   }
   // Keep camera, zoom and expression when switching surface materials.
   dispose.switchModel=async url=>{
-    const next=await loadHead(url)
+    const {head:next,bytes:nextBytes}=await loadHead(url)
     if(closed)return release(next)
     surfaces.dispose()
     scene.remove(head)
     release(head)
     head=next
+    bytes=nextBytes
     surfaces=previewSurfaces(head)
     surfaces.show(studio)
     scene.add(head)

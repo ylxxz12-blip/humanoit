@@ -35,6 +35,16 @@ function checkImage(bytes,mime){
 // Read just the unrigged GNM surface and its optional embedded albedo.
 // V18 artist exports contain active sparse relative shape keys.
 export function readHead(buffer, report = {}) {
+  return readSurface(buffer,report,false)
+}
+
+// The editable rig has its own expression controls. Read the neutral skin
+// even when the GLB starts in a smile or the preview sliders have moved.
+export function readNeutralHead(buffer) {
+  return readSurface(buffer,{},true)
+}
+
+function readSurface(buffer,report,neutral) {
   const view = new DataView(buffer)
   const require = ok => { if (!ok) throw Error('需要 GNM 原始导出的单一 Skin 或 GNM 头部 GLB。') }
   require(buffer.byteLength >= 28 && view.getUint32(0,true) === 0x46546c67 &&
@@ -45,7 +55,8 @@ export function readHead(buffer, report = {}) {
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,end-20)))
   const length = view.getUint32(end,true)
   require(length+end+8 === buffer.byteLength && doc.buffers.length === 1 && !doc.buffers[0].uri)
-  const candidates = doc.nodes.filter(n => n.mesh != null && /^(Skin|GNM)$/i.test(n.name || doc.meshes[n.mesh].name))
+  const names=neutral?/^(Skin|GNM|Portrait)$/i:/^(Skin|GNM)$/i
+  const candidates = doc.nodes.filter(n => n.mesh != null && names.test(n.name || doc.meshes[n.mesh].name))
   require(candidates.length === 1)
   const [node] = candidates
   require(node.skin == null && !node.matrix && !node.translation && !node.scale && !node.rotation &&
@@ -91,31 +102,50 @@ export function readHead(buffer, report = {}) {
   require(targets.length<=100)
   const weights = node.weights || mesh.weights || []
   targets.forEach(({POSITION},i) => {
-    if (POSITION != null && weights[i]) add(doc.accessors[POSITION],weights[i])
+    if (!neutral && POSITION != null && weights[i]) add(doc.accessors[POSITION],weights[i])
   })
   const a = doc.accessors[part.indices]
   require(a && a.type==='SCALAR' && !a.sparse && Number.isInteger(a.count) && a.count>=3 &&
     a.count<=3000000 && a.count%3===0)
   const index = new Uint32Array(ids(a,a.count,a.componentType))
   require(index.every(i=>i<n) && positions.every(x=>Number.isFinite(x) && Math.abs(x)<5))
-  const rotation = report.photo_rotation
+  const extras=doc.scenes?.[doc.scene??0]?.extras
+  const rotation = neutral?extras?.portraitCamera?.photoRotation:report.photo_rotation
   const turn = v => rotation ? rotation.map(row=>row[0]*v[0]+row[1]*v[1]+row[2]*v[2]) : v
   if (rotation) {
-    require(rotation.length===3 && rotation.every(row=>row.length===3 && row.every(Number.isFinite)))
+    require(Array.isArray(rotation)&&rotation.length===3&&
+      rotation.every(row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite)))
+    if(neutral){
+      const [a,b,c]=rotation
+      const cross=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+      require(rotation.every(row=>Math.abs(Math.hypot(...row)-1)<1e-4)&&
+        Math.abs(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])<1e-4&&cross.every((v,i)=>Math.abs(v-c[i])<1e-4))
+    }
     for(let i=0;i<positions.length;i+=3) positions.set(turn(positions.subarray(i,i+3)),i)
   }
   const marks = report.transfer_marks_m || []
   require(Array.isArray(marks) && marks.length<=18 && marks.every(p=>p.length===3 && p.every(Number.isFinite)))
   const result={positions,index,marks:marks.map(turn)}
+  if(neutral){
+    const fit=extras?.portraitFit
+    if(fit?.version!==1||!Array.isArray(fit.landmarksM)||fit.landmarksM.length!==68||
+      !fit.landmarksM.every(p=>Array.isArray(p)&&p.length===3&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<5)))
+      throw Error('未找到中性脸定位点，请用新版 HumanReconstruct 重新导出 GLB。')
+    result.landmarks=fit.landmarksM.map(turn)
+    result.irises=fit.irises
+  }
   const material=doc.materials?.[part.material]?.pbrMetallicRoughness
   const info=material?.baseColorTexture
   if(!info)return result
-  const image=doc.images?.[doc.textures?.[info.index]?.source]
-  const size=doc.bufferViews[image?.bufferView]?.byteLength
-  if(!image||image.uri!=null||!Number.isInteger(size)||size<=0||size>64*1024**2)
-    throw Error('请使用 GLB 内嵌的皮肤原色贴图，不能读取外部文件或超过 64 MiB。')
-  const bytes=array(image,Uint8Array,size)
-  checkImage(bytes,image.mimeType)
+  function embedded(texture){
+    const image=doc.images?.[doc.textures?.[texture.index]?.source]
+    const size=doc.bufferViews[image?.bufferView]?.byteLength
+    if(!image||image.uri!=null||!Number.isInteger(size)||size<=0||size>64*1024**2)
+      throw Error('请使用 GLB 内嵌的皮肤贴图，不能读取外部文件或超过 64 MiB。')
+    const bytes=array(image,Uint8Array,size)
+    checkImage(bytes,image.mimeType)
+    return {bytes:bytes.slice(),mime:image.mimeType}
+  }
   const factor=material.baseColorFactor??[1,1,1,1]
   require(Array.isArray(factor)&&factor.length===4&&factor.every(v=>Number.isFinite(v)&&v>=0&&v<=1))
   const coord=info.texCoord??0
@@ -136,7 +166,14 @@ export function readHead(buffer, report = {}) {
   }
   // Copy just this image. Sending a subarray to a worker would clone all
   // unrelated materials and geometry from the original GLB as well.
-  result.texture={uv,bytes:bytes.slice(),mime:image.mimeType,factor:factor.slice(0,3)}
+  result.texture={uv,...embedded(info),factor:factor.slice(0,3)}
+  const packed=material.metallicRoughnessTexture
+  if(neutral&&packed){
+    const factor=material.roughnessFactor??1
+    require((packed.texCoord??0)===coord&&!packed.extensions?.KHR_texture_transform&&
+      Number.isFinite(factor)&&factor>=0&&factor<=1)
+    result.roughness={...embedded(packed),factor}
+  }
   return result
 }
 

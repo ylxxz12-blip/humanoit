@@ -37,6 +37,9 @@ function triangle(color,texture=false,expressions=false,local=false){
     const names=local?['Smile','Ease','Focus','Side']:['Smile','Ease','Focus','LookLeft','LookRight']
     if(local){
       doc.nodes[0].name='Portrait'
+      // Advertise an editable portrait with a truncated binding. The dialog
+      // must refuse to fit it while keeping the local preview usable.
+      doc.scenes[0].extras={portraitFit:{version:1,landmarksM:[]}}
       const mat=doc.materials[0]
       mat.extras={portraitOptics:'lip-scatter-cheek-specular-v1'}
       mat.extensions={
@@ -271,6 +274,15 @@ try{
     await upload.setInputFiles(local)
     await idle()
     const light=dialog.getByLabel('灯光和材质')
+    const fit=text('拟合当前模型到角色')
+    assert(await fit.isVisible())
+    const sync=dialog.getByLabel('同步预览表情')
+    assert(!await sync.isChecked())
+    await text('同步预览表情').click()
+    assert(await sync.isChecked())
+    await fit.click()
+    await idle()
+    assert.match(await dialog.locator('[role=status]').textContent(),/中性脸定位点/)
     assert.equal(await smile.inputValue(),'42')
     const focus=dialog.getByRole('slider',{name:'视线上抬'})
     const side=dialog.getByRole('slider',{name:'侧视',exact:true})
@@ -289,6 +301,7 @@ try{
     await upload.setInputFiles({...local,buffer:white})
     await idle()
     assert.equal(await dialog.locator('canvas').count(),1)
+    assert.equal(await fit.count(),0)
     assert.equal(await smile.inputValue(),'0')
     await page.keyboard.press('Escape')
     await dialog.waitFor({state:'detached'})

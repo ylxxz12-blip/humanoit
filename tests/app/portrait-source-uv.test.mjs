@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {linearPng} from '../../src/platform/linear-png.js'
-import {readHead,attachSkin} from '../../src/portrait-transfer/source.js'
+import {readHead,attachSkin,readNeutralHead} from '../../src/portrait-transfer/source.js'
 
 const png=linearPng(Uint8Array.of(255,0,0,0,0,255),2,1,3)
 const values=[0,0,1,0,1,1,0,1,.5,.25]
@@ -97,4 +97,32 @@ test('JPEG dimensions are checked before decoding',()=>{
   assert.equal(readHead(glb()).texture.mime,'image/jpeg')
   header[13]=18
   assert.throws(()=>readHead(glb()),/尺寸/)
+})
+
+test('editable transfer binds the neutral skin, preserving posed reads for existing consumers',()=>{
+  const glb=example(({doc,primitive,material})=>{
+    doc.meshes[0].weights=[.5]
+    primitive.targets=[{POSITION:0}]
+    material.metallicRoughnessTexture={index:1,texCoord:1}
+    material.roughnessFactor=.6
+    doc.scenes=[{extras:{portraitFit:{version:1,landmarksM:Array(68).fill([1,0,0])},
+      portraitCamera:{photoRotation:[[0,-1,0],[1,0,0],[0,0,1]]}}}]
+  })
+  assert.equal(readHead(glb).positions[3],1.5)
+  const neutral=readNeutralHead(glb)
+  assert.deepEqual([...neutral.positions.slice(3,6)],[0,1,0])
+  assert.deepEqual(neutral.landmarks[2],[0,1,0])
+  assert.deepEqual(neutral.roughness.bytes,png)
+  assert.equal(neutral.roughness.factor,.6)
+  assert.throws(()=>readNeutralHead(example()),/中性脸/)
+  assert.throws(()=>readNeutralHead(example(({doc})=>{
+    doc.scenes=[{extras:{portraitFit:{version:1,landmarksM:Array(68).fill([0,0,null])}}}]
+  })),/中性脸/)
+})
+
+test('editable landmarks must use a proper photo rotation',()=>{
+  for(const z of [-1,2])assert.throws(()=>readNeutralHead(example(({doc})=>{
+    doc.scenes=[{extras:{portraitFit:{version:1,landmarksM:Array(68).fill([0,0,0])},
+      portraitCamera:{photoRotation:[[1,0,0],[0,1,0],[0,0,z]]}}}]
+  })))
 })

@@ -170,7 +170,7 @@ export async function commitConform(ctx,parts,options,progress,beforeCommit){
   const original=ctx.s,id=ctx.saveId
   const {state,report,body,face}=await buildConform(ctx,parts,options,progress)
   progress?.('Restoring pose and wardrobe…')
-  beforeCommit?.()
+  beforeCommit?.(state)
   if(original!==ctx.s||id!==ctx.saveId)throw Error('The active project changed. Run the fit again.')
   if(isRigged(ctx.s))throw Error(lockMessage)
   const committed=await ctx.replace(state,{id:ctx.saveId,keep:true,fit:body||face,tab:body?'Body':'Face',sub:body?'Params':'Shape'})

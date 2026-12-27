@@ -1,4 +1,4 @@
-import {attr,button,div,h,info,pressed,select} from './ui.js'
+import {attr,button,div,h,info,pressed,select,toggle} from './ui.js'
 import {portraitStages} from '../portrait/refinement-stages.js'
 import './portrait-dialog.css'
 
@@ -66,6 +66,7 @@ export function portraitDialog(ctx,modal){
   const file=attr(h('input'),{type:'file',accept:'image/jpeg,image/png','aria-label':'正面照'})
   const frame=attr(h('iframe'),{title:'HumanReconstruct 精修',referrerpolicy:'no-referrer'})
   const tools=div('portrait-actions'),actions=div('portrait-actions'),workspace=div('portrait-workspace')
+  const lifetime=new AbortController()
   let path,busy=false,dispose,photoURL,closeSalon,closeTransfer,closeRetouch
   let target=portraitStages.at(-1)
   const refine=button('一键精修至 V'+target.stage,()=>task(stages),'ScanFace','primary')
@@ -161,6 +162,26 @@ export function portraitDialog(ctx,modal){
     dispose=null
     workspace.replaceChildren(...nodes)
   }
+  function nativeFit(viewer){
+    if(ctx.s.engine!=='epic'||!viewer.fitInput())return
+    let usePose=false
+    const fit=button('拟合当前模型到角色',()=>task(async()=>{
+      status.textContent='正在读取中性脸定位点。'
+      // A corrupt local GLB must fail before requesting any character files.
+      const {readNeutralHead}=await import('../portrait-transfer/source.js')
+      if(!dialog.open)return
+      const {head,bytes}=viewer.fitInput()
+      const source=readNeutralHead(bytes)
+      const {fitPortrait}=await import('./portrait-fit.js')
+      if(!dialog.open)return
+      await fitPortrait(ctx,{head,source},lifetime.signal,text=>status.textContent=text,usePose)
+      dialog.close()
+    }),'ScanFace','primary')
+    const row=div('portrait-actions',fit)
+    if(viewer.expressions.size)row.append(toggle('同步预览表情',false,v=>usePose=v))
+    row.append(info('替换脸型和虹膜参数。带贴图时同步肤色和粗糙度。可撤销。'))
+    workspace.append(row)
+  }
   async function inspect(url,stage){
     const photo=photoURL&&attr(h('img'),{src:photoURL,alt:'参考照片'})
     const views=div('portrait-views',photo)
@@ -176,6 +197,7 @@ export function portraitDialog(ctx,modal){
     actions.append(select('灯光和材质',modes,'soft',mode=>viewer.studio(mode)))
     const expressions=expressionPanel(viewer)
     if(expressions)views.after(expressions)
+    nativeFit(viewer)
     return views
   }
   async function stages(){
@@ -243,10 +265,10 @@ export function portraitDialog(ctx,modal){
       }
       const visible=await dispose.toggleHair('/portrait/'+path+'hair.glb',panel,status)
       hair.textContent=visible?'隐藏发型':'显示发型'
-      status.textContent='发型库支持拖动旋转和滚轮缩放。下载会保留当前设置，角色拟合只使用头部几何。'
+      status.textContent='发型库支持拖动旋转和滚轮缩放。角色拟合保留当前角色的发型。'
     }),'ScanFace','primary')
     actions.prepend(button('面部精修',()=>retouch(url,'portrait'),'SlidersHorizontal','primary'),hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
-    status.textContent='常规贴图预览。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。角色拟合仅使用几何，照片材质和眼球保存在带贴图 GLB 中。'
+    status.textContent='常规贴图预览。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。使用下方拟合按钮可同步贴图和虹膜参数。'
   }
   const local=attr(h('input'),{type:'file',accept:'.glb',hidden:'','aria-label':'本地人像 GLB'})
   const openLocal=button('预览本地人像 GLB',()=>local.click(),'Upload','secondary')
@@ -267,7 +289,7 @@ export function portraitDialog(ctx,modal){
       for(const [angle,label] of [[0,'正面'],[-45,'左侧 45°'],[45,'右侧 45°'],[90,'侧脸']])
         cameras.append(button(label,()=>dispose.view(angle)))
       actions.prepend(cameras)
-      status.textContent=model.name+' · 仅在本地预览。拖动旋转，滚轮缩放。切换灯光和材质可对比同一表情。'
+      status.textContent=model.name+' · 在本地读取。拖动旋转，滚轮缩放。切换灯光和材质可对比同一表情。'
     })
   }
   function marks(event){
@@ -293,6 +315,7 @@ export function portraitDialog(ctx,modal){
   }
   window.addEventListener('message',marks)
   dialog.addEventListener('close',()=>{
+    lifetime.abort()
     closeSalon?.()
     closeTransfer?.()
     closeRetouch?.()

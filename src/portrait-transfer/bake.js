@@ -60,7 +60,7 @@ function pad(data,size,coverage,radius){
 }
 
 export function bakeFace(source,target,image,size=2048,progress){
-  return bake(source,target,image,size,progress,null)
+  return bakeSurface(source,target,image,size,progress,faceUV(target))
 }
 
 // Fade in model space, not UV space. The UV islands can split at the ears
@@ -76,15 +76,17 @@ export function bakeNeck(source,target,image,size=2048,progress){
       distance[id]=Math.min(distance[id],Math.hypot(p[i]-p[j],p[i+1]-p[j+1],p[i+2]-p[j+2]))
     }
   }
-  return bake(source,target,image,size,progress,distance)
+  return bakeSurface(source,target,image,size,progress,faceUV(target,decalGroups),distance)
 }
 
-function bake(source,target,image,size,progress,distance){
+// A native chart supplies top-left UVs per triangle corner. The optional
+// sampler can pack additional scalar data before padding in the same pass.
+export function bakeSurface(source,target,image,size,progress,chart,distance){
   const src=source.texture?.uv
   if(!src||src.length!==source.index.length*2||image.data.length!==image.width*image.height*4)
     throw Error('源头模缺少有效的原色贴图或 UV。')
   if(!Number.isInteger(size)||size<8||size>4096)throw Error('UV 输出尺寸无效。')
-  const {coords:uv,count}=faceUV(target,distance?decalGroups:faceGroups),p=target.positions,ids=target.index
+  const {coords:uv,count,pack,collar,pigment}=chart,p=target.positions,ids=target.index
   // Ear position is preserved on the target even when the reference has a
   // different ear shape. Keep the stricter 12 mm limit on the face itself.
   const limit=distance ? .035 : .012
@@ -94,7 +96,7 @@ function bake(source,target,image,size,progress,distance){
   geometry.setIndex(new BufferAttribute(source.index,1))
   const tree=new MeshBVH(geometry,{indirect:true,maxLeafSize:5})
   const q=new Vector3(),bary=new Vector3(),hit={point:new Vector3()},tri=new Triangle()
-  let cached=-1,valid=0,overlap=0,total=0,far=0,done=0,area=0
+  let cached=-1,valid=0,overlap=0,total=0,far=0,done=0,bodyFallback=0,area=0
   const sum=[0,0,0]
   for(let i=0;i<ids.length;i+=3){
     const k=2*i
@@ -123,7 +125,18 @@ function bake(source,target,image,size,progress,distance){
       coverage[pixel]=1
       total++
       q.set(r*p[a]+s*p[b]+t*p[c],r*p[a+1]+s*p[b+1]+t*p[c+1],r*p[a+2]+s*p[b+2]+t*p[c+2])
-      if(!tree.closestPointToPoint(q,hit,0,limit)||hit.distance>limit)continue
+      const neck=collar&&q.y<collar.start
+      const reach=neck ? .035 : limit
+      if(!tree.closestPointToPoint(q,hit,0,reach)||hit.distance>reach){
+        // Some crops end above the shoulder. Fill only the lower neck with
+        // the body material. Never let that exception hide a facial hole.
+        if(neck&&collar.fill){
+          collar.fill(data,4*pixel)
+          coverage[pixel]=2
+          bodyFallback++
+        }
+        continue
+      }
       const id=3*hit.faceIndex
       if(id!==cached){
         tri.a.fromArray(source.positions,3*source.index[id])
@@ -137,6 +150,8 @@ function bake(source,target,image,size,progress,distance){
       const v=bary.x*src[j+1]+bary.y*src[j+3]+bary.z*src[j+5]
       if(!(u>=-1e-6&&u<=1.000001&&v>=-1e-6&&v<=1.000001))continue
       sample(image,u,v,data,4*pixel)
+      pack?.(data,4*pixel,u,v,q,hit.distance)
+      pigment?.sample(data,4*pixel,q,i,r,s,t)
       if(distance){
         const d=r*distance[ids[i]]+s*distance[ids[i+1]]+t*distance[ids[i+2]]
         const f=Math.min(1,Math.max(0,(d-.009)/.028))
@@ -150,7 +165,8 @@ function bake(source,target,image,size,progress,distance){
   }
   const region=distance?'头颈':'面部'
   if(total<size*size*.01||overlap>total*.01)throw Error(region+' UV 覆盖不足或重叠，请核对 UV 文件。')
-  if(valid<total*.995)throw Error('超过 0.5% 的'+region+'像素未找到对应皮肤，请检查定位和脸型。')
+  if(!valid||valid<(total-bodyFallback)*.995)throw Error('超过 0.5% 的'+region+'像素未找到对应皮肤，请检查定位和脸型。')
+  pigment?.finish(data)
   pad(data,size,coverage,distance?Math.max(1,size/1024):Math.max(4,size/128))
   for(let k=0;k<coverage.length;k++){
     if(coverage[k]===1)throw Error(region+'贴图有无法填补的空洞，请检查定位。')
@@ -160,5 +176,5 @@ function bake(source,target,image,size,progress,distance){
     }
   }
   return {data,width:size,height:size,uv,stats:{size,triangles:count,texels:total,projected:valid,
-    over3mm:far,overlap,paddedHoles:total-valid}}
+    over3mm:far,overlap,paddedHoles:total-valid-bodyFallback,...(collar&&{bodyFallback})}}
 }
