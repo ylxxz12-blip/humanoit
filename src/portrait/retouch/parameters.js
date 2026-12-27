@@ -57,7 +57,7 @@ export function extraState(input,legacy,count){
   ok(Array.isArray(history)&&history.length<=200&&JSON.stringify(history).length<1500000,'修改记录过长')
   for(const e of history)ok(keys(e,4)&&[e.author,e.note,e.time].every(v=>typeof v==='string'&&v.length<=240)&&
     Array.isArray(e.changes)&&e.changes.length<=512&&e.changes.every(c=>keys(c,3)&&typeof c.path==='string'&&
-      /^(?:lock|mirror|pose|strength|(?:values|form)\.[a-zA-Z]+(?:\.[01])?|(?:sculpt|paint|blend)\.\d+|cameras\.[0-7]\.[a-zA-Z]+)$/.test(c.path)&&
+      /^(?:bindLids|lock|mirror|pose|strength|(?:values|form)\.[a-zA-Z]+(?:\.[01])?|(?:sculpt|paint|blend)\.\d+|cameras\.[0-7]\.[a-zA-Z]+)$/.test(c.path)&&
       Object.hasOwn(c,'from')&&Object.hasOwn(c,'to')),'修改记录')
   return structuredClone({form,sculpt,paint,blend,cameras,history})
 }

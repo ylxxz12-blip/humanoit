@@ -107,6 +107,15 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
   function makeForm(){
     const notice=element('p','tool-note warn')
     tools.append(notice)
+    if(get().head.canBindLids){
+      const box=element('input','')
+      box.type='checkbox'
+      const label=element('label','local-pair')
+      label.append(box,document.createTextNode('上下眼睑按本人定位点调整'))
+      tools.append(label)
+      box.onchange=()=>edit(d=>{d.bindLids=box.checked},true,'眼睑定位')
+      rows.push(()=>{box.checked=get().state.bindLids;box.disabled=get().state.lock})
+    }
     forms.forEach((f,i)=>{
       const title={0:'脸型与鼻部',4:'眼距、眼睑与眼角',12:'虹膜与视线',15:'嘴唇与神态'}[i]
       if(title)heading(tools,title)
@@ -347,7 +356,8 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
     if(mode==='form'&&pins){
       for(const pin of head.formPins){
         if(pin.region!==chosen)continue
-        dot(mask,pin.side,view.locate(pin),'',e=>pointer(e,pin),state.mirror||pin.side===side)
+        const target=state.bindLids&&pin.lidIndex!=null?{...pin,index:pin.lidIndex}:pin
+        dot(mask,pin.side,view.locate(target),'',e=>pointer(e,target),state.mirror||pin.side===side)
       }
     }
     if(modes[mode]){

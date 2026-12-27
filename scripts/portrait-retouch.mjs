@@ -8,7 +8,7 @@ import {setMirror} from '../src/portrait/retouch/shape.js'
 
 function assign(s,expr){
   const pair=expr.indexOf('='),path=expr.slice(0,pair)
-  if(pair<1||!/^(?:(?:lock|mirror|pose|strength)|(?:form|values)\.[a-zA-Z]+(?:\.[01])?|blend\.[0-7]|(?:sculpt|paint|cameras)\.\d+\.[a-zA-Z]+)$/.test(path))
+  if(pair<1||!/^(?:(?:bindLids|lock|mirror|pose|strength)|(?:form|values)\.[a-zA-Z]+(?:\.[01])?|blend\.[0-7]|(?:sculpt|paint|cameras)\.\d+\.[a-zA-Z]+)$/.test(path))
     throw Error('Expected --set field=value, for example --set values.noseTip=0.4')
   const value=JSON.parse(expr.slice(pair+1))
   const keys=path.split('.'),last=keys.pop()
@@ -40,7 +40,7 @@ async function main(){
   const draft=structuredClone(prev)
   for(const k of ['sculpt','paint'])for(const item of o[k]??[])draft[k].push(JSON.parse(item))
   for(const expr of o.set??[])assign(draft,expr)
-  if(draft.lock&&JSON.stringify(draft.form)!==JSON.stringify(prev.form))throw Error('五官调整会改变正面，请先 --set lock=false。')
+  if(draft.lock&&(draft.bindLids!==prev.bindLids||JSON.stringify(draft.form)!==JSON.stringify(prev.form)))throw Error('五官调整会改变正面，请先 --set lock=false。')
   if(draft.lock&&draft.sculpt.some((p,i)=>p.dx!==(prev.sculpt[i]?.dx??0)||p.dy!==(prev.sculpt[i]?.dy??0)))
     throw Error('平面雕刻会改变正面，请先 --set lock=false。')
   if(o.calibrate){

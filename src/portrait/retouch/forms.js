@@ -1,26 +1,34 @@
+import {lidProfile} from './lids.js'
 import {forms} from './parameters.js'
 
 const clamp=t=>Math.max(0,Math.min(1,t))
 const ease=t=>clamp(t)**2*(3-2*clamp(t))
 const gauss=t=>Math.exp(-t*t*.5)
 const falloff=t=>t<1?(1-t*t)**2:0
-export function buildForms(base,frame,front){
+export function buildForms(base,frame,front,landmarks){
   const {origin,scale,cos,sin}=frame
   function local(points,j){
     const a=(points[j]-origin[0])*scale,b=(points[j+1]-origin[1])*scale
     return [a*cos+b*sin,b*cos-a*sin,(points[j+2]-origin[2])*scale+81]
   }
+  const profile=lidProfile(landmarks,local)
   const xyz=Array.from({length:base.length/3},(_,i)=>local(base,i*3))
+  function closest([x,y,z]){
+    let best=22**2,index
+    xyz.forEach(([a,b,c],i)=>{
+      const ds=(a-x)**2+(b-y)**2+(c-z)**2
+      if(ds<best){index=i;best=ds}
+    })
+    return index
+  }
   const pins=[]
   for(const region of forms){
     for(let side=0;side<=(region.pair?1:0);side++){
       const [x,y,z]=region.at
-      let best=22**2,index
-      xyz.forEach(([a,b,c],i)=>{
-        const ds=(a-(side?-x:x))**2+(b-y)**2+(c-z)**2
-        if(ds<best){index=i;best=ds}
-      })
-      if(index!=null)pins.push({index,side,region})
+      const at=profile?.center(region.id,side)
+      const lidIndex=at&&closest(at)
+      const index=closest([side?-x:x,y,z])??lidIndex
+      if(index!=null)pins.push({index,side,region,lidIndex})
     }
   }
   function label(i){
@@ -65,8 +73,9 @@ export function buildForms(base,frame,front){
           dx+=side*socket*(val('eyeSpacing')+t*.01*val('eyeSize'))
           dy+=socket*mid*.01*val('eyeSize')
           dx+=side*socket*(val('innerX')*gauss((a-18)/5)+val('outerX')*gauss((a-46)/6))*gauss(mid/7)
-          dy+=socket*(arch*(val('upperLid')*gauss((y-5)/4)+val('lowerLid')*gauss((y+6)/4))
-            +gauss(mid/6)*(val('innerY')*gauss((a-18)/5)+val('outerY')*gauss((a-46)/6)))
+          const lids=state.bindLids?profile.shift(x,y,z,val('upperLid'),val('lowerLid')):
+            socket*arch*(val('upperLid')*gauss((y-5)/4)+val('lowerLid')*gauss((y+6)/4))
+          dy+=lids+socket*gauss(mid/6)*(val('innerY')*gauss((a-18)/5)+val('outerY')*gauss((a-46)/6))
         }
         if(!eyelid&&y< -43){
           const gate=gauss((z-105)/15)*ease((-y-43)/13)
@@ -93,7 +102,7 @@ export function buildForms(base,frame,front){
       }
     }
   }
-  return {apply,pins,label}
+  return {apply,pins,label,canBindLids:!!profile}
 }
 
 // V7 and GNM corneas use a centred, front-facing UV disk. Resample inside

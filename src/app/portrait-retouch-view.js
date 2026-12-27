@@ -48,7 +48,7 @@ export async function createViewer(head,events){
     if(tag?.meshes===head.index)face=o
     const attachment=head.parts.get(tag?.nodes)
     if(attachment)linked.set(o,attachment)
-    parts.push({o,original:o.material,hair:/^Hair/.test(o.name),lashes:/^(Lash|UpperLash|LowerLash|Brow|Waterline)/.test(o.name)})
+    parts.push({o,original:o.material,hair:/^Hair/.test(o.name),lashes:/^(Lash|UpperLash|LowerLash|Brow|Waterline|TearLine)/.test(o.name)})
   })
   if(!face){release(scene);throw Error('场景中找不到主脸。')}
   let renderer
@@ -164,7 +164,7 @@ export async function createViewer(head,events){
     if(!frame&&!closed)frame=requestAnimationFrame(paint)
   }
   function update(data){
-    const key=JSON.stringify([data.lock,data.values,data.form,data.sculpt])
+    const key=JSON.stringify([data.lock,data.bindLids,data.values,data.form,data.sculpt])
     const result=key!==shapeKey?head.deform(data):null
     texture(data)
     if(key!==shapeKey){

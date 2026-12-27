@@ -23,23 +23,26 @@ export const degrees=[0,-15,-50,-60,15,30,40,60]
 const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t)
 const range=(val,lo,hi)=>Number.isFinite(val)&&val>=lo&&val<=hi
 export function initialState(model){
-  return {format:'humanoit.portrait/2',model,...extended(),lock:true,mirror:true,pose:0,strength:1,
+  return {format:'humanoit.portrait/2',model,...extended(),bindLids:false,lock:true,mirror:true,pose:0,strength:1,
     values:Object.fromEntries(regions.map(({id,pair})=>[id,pair?[0,0]:0]))}
 }
 
 export function validateState(state,model,poses,count=500000){
-  const {format,lock,mirror,pose,strength,values}=state??{}
+  const {format,lock,mirror,pose,strength,values,bindLids=false}=state??{}
   const legacy=format==='humanoit.portrait/1'
-  if((!legacy&&format!=='humanoit.portrait/2')||Object.keys(state).length!==(legacy?7:13)||!values||Object.keys(values).length!==regions.length)throw Error('需要完整的 Humanoit 面部精修参数。')
+  // Earlier v2 files have no landmark switch. Keep their original brush shape.
+  const fields=legacy?7:state&&Object.hasOwn(state,'bindLids')?14:13
+  if((!legacy&&format!=='humanoit.portrait/2')||Object.keys(state).length!==fields||
+    !values||Object.keys(values).length!==regions.length)throw Error('需要完整的 Humanoit 面部精修参数。')
   if(state.model!==model)throw Error('参数与当前头模不匹配，请打开导出参数时使用的模型。')
-  if(typeof lock!=='boolean'||typeof mirror!=='boolean'||!Number.isInteger(pose)||!range(pose,0,poses)||!range(strength,0,1))throw Error('请检查锁定、对称、表情编号和强度。')
+  if(typeof bindLids!=='boolean'||typeof lock!=='boolean'||typeof mirror!=='boolean'||!Number.isInteger(pose)||!range(pose,0,poses)||!range(strength,0,1))throw Error('请检查锁定、对称、表情编号和强度。')
   for(const {id,label,pair} of regions){
     const v=values[id]
     if(pair?(!Array.isArray(v)||v.length!==2||!range(v[0],-1,1)||!range(v[1],-1,1)||(mirror&&v[0]!==v[1])):!range(v,-1,1)){
       throw Error(label+'参数错误。范围为 −1 至 1，开启对称时左右值须相同。')
     }
   }
-  return {format:'humanoit.portrait/2',model,...extraState(state,legacy,count),lock,mirror,pose,strength,values:structuredClone(values)}
+  return {format:'humanoit.portrait/2',model,...extraState(state,legacy,count),bindLids,lock,mirror,pose,strength,values:structuredClone(values)}
 }
 
 export function setDepth(state,region,side,mm){
@@ -86,9 +89,9 @@ function surface(base,triangles){
   }
 }
 
-export function createShape({base,normals,triangles,front,frame,weights={}}){
+export function createShape({base,normals,triangles,front,frame,weights={},landmarks}){
   const count=base.length/3
-  const form=buildForms(base,frame,front)
+  const form=buildForms(base,frame,front,landmarks)
   const compute=surface(base,triangles),rest=new Float32Array(base.length)
   compute(base,rest,true)
   const source=normals??rest

@@ -302,3 +302,68 @@ test('neutral transfer bindings follow the resting triangle and iris edits exact
   assert.deepEqual(reopened.bake(reopened.state),baked)
   assert.deepEqual(fit(reopened.bake(reopened.initial)),fit(original))
 })
+
+function lidFixture(change=()=>{}){
+  return fixture({modify:json=>{
+    const marks=Array.from({length:68},()=>[0,0,.1])
+    for(const [i,x] of [[36,-.03],[42,.03]]){
+      // Offset the visible upper lid from the default brush by 9 mm.
+      marks.splice(i,6,...[[-14,-8],[-5,-4],[5,-4],[14,-8],[5,-12],[-5,-12]]
+        .map(([dx,y])=>[x+dx*.001,y*.001,.092]))
+    }
+    change(marks)
+    json.scenes[0].extras={portraitFit:{version:1,landmarksM:marks}}
+    for(const name of ['TearLine.L','LabialMucosa']){
+      const mesh=json.meshes.push({name,primitives:[{attributes:{POSITION:4}}]})-1
+      json.scenes[0].nodes.push(json.nodes.push({name,mesh})-1)
+    }
+  }})
+}
+
+test('lid binding uses the neutral curves, follows a single side and round trips the action',async()=>{
+  const h=await openHead(lidFixture())
+  assert.equal(h.canBindLids,true)
+  const {bindLids,...v2}=h.state
+  assert.equal(bindLids,false)
+  assert.deepEqual(h.check(v2),h.initial)
+  const s=structuredClone(h.state)
+  s.mirror=false;s.lock=false;s.form.upperLid=[.5,0]
+  const old=h.deform(s).positions
+  const edit=record(h.state,{...s,bindLids:true},'test')
+  // The synthetic grid vertices sit above the actual lids.
+  const next=h.deform(edit).positions
+  assert.equal(next[10],h.base[10])
+  assert.ok(next[16]-h.base[16]<.00005&&old[16]-h.base[16]>.0004)
+  assert.equal(describe(edit.history[0].changes.find(c=>c.path==='bindLids'))[0].label,'眼睑定位')
+  assert.deepEqual(restore(edit,0,h.check),h.initial)
+  const baked=h.bake(edit),again=await openHead(baked)
+  assert.deepEqual(again.bake(again.state),baked)
+  assert.deepEqual(again.deform(again.initial).positions,h.base)
+  assert.deepEqual([...h.streams.values()].map(s=>s.kind),['lash','lip'])
+  const blended={...s,blend:[1,...s.blend.slice(1)]}
+  assert.notEqual(h.textureKey(blended),h.textureKey({...blended,bindLids:true}))
+})
+
+test('bindLids rejects missing, reversed or closed lids and non-boolean settings',async()=>{
+  for(const glb of [fixture(),lidFixture(m=>{m[36]=m[39]}),lidFixture(m=>{m[44]=m[46]})]){
+    const h=await openHead(glb)
+    assert.equal(h.canBindLids,false)
+    assert.throws(()=>h.check({...h.state,bindLids:true}),/眼睑/)
+    assert.throws(()=>h.check({...h.state,bindLids:'false'}))
+  }
+})
+
+test('the CLI protects the front when switching lid profiles and records an unlocked edit',async t=>{
+  const temp=await mkdtempDisposable(join(tmpdir(),'lid-profile-'))
+  t.after(()=>temp.remove())
+  const input=join(temp.path,'face.glb'),out=join(temp.path,'saved.glb')
+  await writeFile(input,lidFixture())
+  const run=(...args)=>execFileSync(process.execPath,['scripts/portrait-retouch.mjs',input,
+    '--set','bindLids=true',...args,'--out',out],{stdio:'pipe'})
+  assert.throws(()=>run(),e=>e.stderr?.toString().includes('lock=false'))
+  run('--set','lock=false','--set','form.lowerLid=0.1')
+  const {head}=await readProject(await readFile(out))
+  assert.equal(head.state.bindLids,true)
+  assert.deepEqual(head.state.form.lowerLid,[.1,.1])
+  assert.deepEqual(restore(head.state,0,head.check),head.initial)
+})

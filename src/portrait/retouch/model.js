@@ -37,8 +37,8 @@ function attachments(json,roots,saved){
   for(const i of roots){
     const node=json.nodes[i]
     if(node.mesh==null)continue
-    const eye=/^(?:Eye|Lashes|UpperLashes|LowerLashes|Waterline)\.([LR])$/.exec(node.name)
-    const mouth=/^(?:LipContact|(?:Enamel|Gingiva)\.(?:Upper|Lower))$/.test(node.name)
+    const eye=/^(?:Eye|Lashes|UpperLashes|LowerLashes|Waterline|TearLine)\.([LR])$/.exec(node.name)
+    const mouth=/^(?:LipContact|LabialMucosa|(?:Enamel|Gingiva)\.(?:Upper|Lower))$/.test(node.name)
     if(!eye&&!mouth)continue
     const region=regions.find(r=>r.id===(eye?'eyeDepth':'mouthDepth'))
     const original=saved?.nodes?.[i]??node
@@ -157,10 +157,16 @@ export async function openHead(input,photos=new Map()){
   }
   const model=await fingerprint(base,triangles,...Object.values(weights),
     new TextEncoder().encode(JSON.stringify([frame,front,poses,Object.keys(weights)])))
-  const check=state=>validateState(state,model,poses.length,n)
+  const binding=json.scenes[json.scene??0].extras?.portraitFit
+  const landmarks=binding?.version===1?(saved?.fitBase??binding).landmarksM:undefined
+  const shape=createShape({base,normals,triangles,front,frame,weights,landmarks})
+  const check=state=>{
+    const result=validateState(state,model,poses.length,n)
+    valid(!result.bindLids||shape.form.canBindLids,'需要两侧完整的中性眼睑定位点。')
+    return result
+  }
   const initial=initialState(model)
   const state=saved?check(saved.state):structuredClone(initial)
-  const shape=createShape({base,normals,triangles,front,frame,weights})
   valid(shape.pins.length,'未定位到五官，请检查头模朝向和单位。')
   const deform=state=>shape.deform(check(state))
   const transform=(state,part)=>{
@@ -180,7 +186,7 @@ export async function openHead(input,photos=new Map()){
   for(const [i,part] of parts){
     const node=json.nodes[i]
     part.globe=node.name.startsWith('Eye.')
-    const kind=part.globe?'iris':node.name==='LipContact'?'lip':part.region.id==='eyeDepth'?'lash':null
+    const kind=part.globe?'iris':['LipContact','LabialMucosa'].includes(node.name)?'lip':part.region.id==='eyeDepth'?'lash':null
     if(!kind)continue
     const attr=json.meshes[node.mesh].primitives[0].attributes
     const id=part.globe?attr.TEXCOORD_0:attr.POSITION
@@ -214,7 +220,7 @@ export async function openHead(input,photos=new Map()){
   const tex=textureTools({input:info&&image.mimeType==='image/png'?view(bin,json,original,Uint8Array,info.byteLength):null,
     uv:p.attributes.TEXCOORD_0==null?null:stream(p.attributes.TEXCOORD_0,2),base,triangles,photos,frame,pose:posed,lens})
   function textureKey(s){
-    return JSON.stringify([s.paint,s.blend,s.blend.some(Boolean)?[s.cameras,s.values,s.form,s.lock,s.sculpt]:null])
+    return JSON.stringify([s.paint,s.blend,s.blend.some(Boolean)?[s.cameras,s.values,s.form,s.bindLids,s.lock,s.sculpt]:null])
   }
   function bakedOnly(s){
     return saved?.originalColor!=null&&s.blend.some((v,i)=>v&&!photos.has(i))&&
@@ -297,6 +303,6 @@ export async function openHead(input,photos=new Map()){
     return writeGlb(doc,output)
   }
   return {bytes,model,state,initial,parts,transform,base,streams,tex,textureKey,bakedOnly,lens,posed,
-    formPins:shape.form.pins,label:shape.form.label,normal:shape.source,triangles,views,poses,index,
+    canBindLids:shape.form.canBindLids,formPins:shape.form.pins,label:shape.form.label,normal:shape.source,triangles,views,poses,index,
     pins:shape.pins,pick:shape.pick,check,deform,bake,calibrated}
 }

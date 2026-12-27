@@ -2,7 +2,7 @@ import {regions,angles} from './shape.js'
 import {forms,optics} from './parameters.js'
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const fields=[...regions,...forms,...optics]
-const title={pose:'表情编号',strength:'表情强度',lock:'锁定正面',mirror:'左右对称'}
+const title={bindLids:'眼睑定位',pose:'表情编号',strength:'表情强度',lock:'锁定正面',mirror:'左右对称'}
 const brush={dx:'横移',dy:'升降',dz:'深度',light:'明度',warm:'暖度',heal:'修复',saturation:'饱和度',radius:'半径',pair:'镜像',vertex:'顶点'}
 export function difference(a,b){
   const changes=[]
