@@ -78,7 +78,7 @@ export function cornea(data,side,origin){
     eyeCentre:{value:new T.Vector2(...irisCentre(side))},
     eyeLids:{value:new Float32Array(66)},eyeSpan:{value:new T.Vector2()},
     fidelityEye:{value:0},creatorEye:{value:0},irisNormalField:{value:pigment.map},
-    eyeRadius:{value:6},eyeWet:{value:1},eyeDepth:{value:1},eyePulse:{value:0}
+    eyeRadius:{value:6},eyeWet:{value:1},eyeDepth:{value:1},eyePulse:{value:0},eyeCatchlight:{value:0}
   }
   uniforms.tintGlobe=uniforms['tint'+keySlot]
   uniforms.finishGlobe=uniforms['finish'+keySlot]
@@ -111,6 +111,7 @@ export function cornea(data,side,origin){
     source.pupil=pigment.pupil
     source.sclera=pigment.normal?options.creatorEyes[keySlot].Sclera:null
     uniforms.eyeWet.value=sat((options.eyeWetness??defaults.eyeWetness)*.01)
+    uniforms.eyeCatchlight.value=sat((options.eyeCatchlight??0)*.01)
     uniforms.eyeDepth.value=sat((options.eyeIrisDepth??defaults.eyeIrisDepth)*.01)
     const a=head?.anchor??data.anchor
     // The preview can deform a previously submitted position buffer.
@@ -159,7 +160,7 @@ vEyeFrame=mat3(normalize(normalMatrix*eyeAxis[0]),normalize(normalMatrix*eyeAxis
 const fragmentHeader=varying+`
 uniform vec4 tintGlobe,finishGlobe,tintEyeShell,tintLacrimalFluid;
 uniform vec2 eyeCentre,eyeSpan,eyeLids[33];
-uniform float eyeRadius,eyeWet,eyeDepth,eyePulse,creatorEye,fidelityEye;
+uniform float eyeRadius,eyeWet,eyeDepth,eyePulse,eyeCatchlight,creatorEye,fidelityEye;
 uniform sampler2D irisNormalField;
 float gaussian(float x){return exp(-x*x);}
 `
@@ -268,6 +269,19 @@ float glintAA=clamp(.45*length(fwidth(R)),.008,.23);
 #endif
 float sky=smoothstep(-.18,.55,dot(up,R));
 vec3 reflected=shine+vec3(.68,.97,1.38)*sky*(.31+.69*corneal);
+// Optional lens-mounted round card. It follows the convex cornea and the
+// lid mask, without adding a directional light to the skin. Keep the wet
+// line and iris response to the physical scene lights independent.
+if(eyeCatchlight>0.){
+  vec3 card=normalize(vec3(.086,-.026,1.));
+  float d=length(R-card);
+  float radius=.084;
+  float disk=1.-smoothstep(radius-glintAA,radius+glintAA,d);
+  float bloom=exp(-32.*d*d);
+  float energy=radius*radius/(radius*radius+.42*glintAA*glintAA);
+  vec3 compact=vec3(1.,.982,.954)*(disk*82.*energy+1.7*bloom);
+  reflected=mix(reflected,compact+.085*reflected,eyeCatchlight);
+}
 float gloss=mix(.09,1.55,eyeWet);
 if(tintGlobe.a>0.&&finishGlobe.x>=0.)gloss=mix(gloss,1.55*(1.-finishGlobe.x),tintGlobe.a);
 if(tintLacrimalFluid.a>0.&&tintLacrimalFluid.x>=0.)

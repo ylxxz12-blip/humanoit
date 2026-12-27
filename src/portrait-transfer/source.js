@@ -174,6 +174,13 @@ function readSurface(buffer,report,neutral) {
       Number.isFinite(factor)&&factor>=0&&factor<=1)
     result.roughness={...embedded(packed),factor}
   }
+  const normal=doc.materials[part.material].normalTexture
+  if(neutral&&normal){
+    const scale=normal.scale??1
+    if((normal.texCoord??0)!==coord||normal.extensions?.KHR_texture_transform||!Number.isFinite(scale))
+      throw Error('皮肤法线贴图需要与原色相同的 UV 和有效的强度。')
+    if(scale!==0)result.normal={...embedded(normal),scale}
+  }
   return result
 }
 

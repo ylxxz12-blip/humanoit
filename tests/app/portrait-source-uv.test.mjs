@@ -126,3 +126,20 @@ test('editable landmarks must use a proper photo rotation',()=>{
       portraitCamera:{photoRotation:[[1,0,0],[0,1,0],[0,0,z]]}}}]
   })))
 })
+
+test('editable transfer reads embedded normal scale and checks the same UV contract as color',()=>{
+  function load(normal){
+    return example(({doc})=>{
+      doc.scenes=[{extras:{portraitFit:{version:1,landmarksM:Array(68).fill([1,0,0])}}}]
+      doc.materials[1].normalTexture=normal
+    })
+  }
+  const info={index:1,texCoord:1}
+  assert.deepEqual(readNeutralHead(load({...info,scale:.42})).normal,{bytes:png,mime:'image/png',scale:.42})
+  assert.equal(readNeutralHead(load(info)).normal.scale,1)
+  assert.equal(readHead(load(info)).normal,undefined)
+  assert.equal(readNeutralHead(load({...info,scale:0})).normal,undefined)
+  assert.throws(()=>readNeutralHead(load({...info,texCoord:0})),/UV/)
+  assert.throws(()=>readNeutralHead(load({...info,extensions:{KHR_texture_transform:{}}})),/UV/)
+  assert.throws(()=>readNeutralHead(load({...info,index:0})),/内嵌/)
+})

@@ -430,3 +430,17 @@ test('arm pose batches keep other axes, respect locks and label manual target ed
   assert.throws(()=>call('set_controls',{changes}),/locked/)
   assert.equal(ctx.undo.length,1)
 })
+
+test('normal and roughness weights are available only for installed maps and leave color alone',()=>{
+  const {ctx,call}=editor()
+  const ids=['appearance.mapFaceNormalWeight','appearance.mapFaceRoughnessWeight']
+  ctx.s.look.mapFaceStrength=82
+  ctx.s.attachments={mapFaceNormal:{id:'a'}}
+  assert.throws(()=>call('list_controls',{ids:[ids[1]]}))
+  ctx.s.attachments.mapFaceRoughness={id:'b'}
+  assert.deepEqual(call('list_controls',{ids}).controls.map(x=>x.value),[100,100])
+  call('set_controls',{changes:ids.map((id,i)=>({id,value:24+i}))})
+  assert.equal(ctx.s.look.mapFaceNormalWeight,24)
+  assert.equal(ctx.s.look.mapFaceRoughnessWeight,25)
+  assert.equal(ctx.s.look.mapFaceStrength,82)
+})

@@ -158,6 +158,10 @@ export function createOverrides(){
       uniforms['custom'+tile].value.copy(flags[i]).multiplyScalar(blend)
       uniforms.customAO.value.setComponent(i,blend*ao[i])
     }
+    // Preserve the master strength and all maps on the body. Individual
+    // face channels can fade back to their procedural equivalents.
+    uniforms.customFace.value.y*=T.MathUtils.clamp((look.mapFaceNormalWeight??100)/100,0,1)
+    uniforms.customFace.value.z*=T.MathUtils.clamp((look.mapFaceRoughnessWeight??100)/100,0,1)
     layers.update(strength('Body'),footMap)
     uniforms.customGreen.value=look.textureDirectX?-1:1
     uniforms.customFaceDetail.value=enabled?T.MathUtils.clamp((look.mapFaceDetail??0)/100,0,1):0

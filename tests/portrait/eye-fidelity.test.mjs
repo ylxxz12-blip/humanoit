@@ -54,8 +54,10 @@ test('blink sampling follows an in-place pose and portable normals preserve the 
   try{
     update({})
     assert.equal(portableEye(material),null)
-    const options={faceFidelity:true}
+    assert.equal(shader.uniforms.eyeCatchlight.value,0)
+    const options={faceFidelity:true,eyeCatchlight:10,eyeSides:{left:{eyeCatchlight:75}}}
     update(options)
+    assert.equal(shader.uniforms.eyeCatchlight.value,.75)
     const lid=shader.uniforms.eyeLids.value
     const first=lid[32]
     for(const id of lids[1][0])anchor[3*id+1]-=.008
@@ -70,6 +72,7 @@ test('blink sampling follows an in-place pose and portable normals preserve the 
     assert.ok(mat.normalMap.image.data.some((v,i)=>i%4===0&&Math.abs(v-128)>5))
     assert.deepEqual(material.map.image.data,pixels)
     update({})
+    assert.equal(shader.uniforms.eyeCatchlight.value,0)
     assert.equal(portableEye(material),null)
   }finally{portable?.dispose();material.map.dispose();material.dispose()}
 })
@@ -212,4 +215,18 @@ test('project and face imports validate explicitly set pupil responses and keep 
   const result=checkedRecipe(captureFace(source))
   assert.equal(result.look.eyePupilResponse,0)
   assert.equal(result.look.eyeSides.right.eyePupilResponse,100)
+})
+
+test('round catchlight defaults off in earlier presets and round trips per eye',()=>{
+  for(const base of [{},{eyeSource:'creator',creatorEyes:defaultEyes}]){
+    const p=materialPreset({...base,eyeCatchlight:30,eyeSides:{right:{eyeCatchlight:90}}},'Card')
+    const look={}
+    applyMaterialPreset(look,readMaterialPreset(p))
+    assert.equal(look.eyeCatchlight,30)
+    assert.equal(look.eyeSides.right.eyeCatchlight,90)
+    delete p.left.eyeCatchlight
+    assert.equal(readMaterialPreset(p).left.eyeCatchlight,0)
+    p.right.eyeCatchlight=101
+    assert.throws(()=>readMaterialPreset(p))
+  }
 })

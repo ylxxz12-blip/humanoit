@@ -15,7 +15,7 @@ function bake(data,signal,progress){
     const cancel=()=>{stop();reject(signal.reason)}
     signal.addEventListener('abort',cancel,{once:true})
     worker.onmessage=({data})=>{
-      if(data.progress!=null)return progress('投射肤色和粗糙度 · '+Math.round(data.progress*100)+'%')
+      if(data.progress!=null)return progress('投射面部材质 · '+Math.round(data.progress*100)+'%')
       stop()
       if(data.error)reject(Error(data.error))
       else resolve(data.result)
@@ -25,10 +25,10 @@ function bake(data,signal,progress){
   })
 }
 
-export async function portraitMaterials(body,fit,source,skin,signal,progress){
+export async function portraitMaterials(body,fit,source,skin,signal,progress,directX=false){
   if(!source.texture)return {}
   const target=nativeChart(body,fit,customFaceCurves)
-  const {maps,stats}=await bake({target,source,skin},signal,progress)
+  const {maps,stats}=await bake({target,source,skin,directX},signal,progress)
   const attachments={}
   for(const [slot,bytes] of Object.entries(maps)){
     signal.throwIfAborted()
@@ -60,7 +60,7 @@ export async function fitPortrait(ctx,{head,source},signal,progress,usePose=fals
     })
   }finally{await releaseCustomFit(body)}
   fit=guardPortrait(body,fit)
-  const materials=await portraitMaterials(body,fit,source,original.look.skin,signal,progress)
+  const materials=await portraitMaterials(body,fit,source,original.look.skin,signal,progress,original.look.textureDirectX===true)
   function check(){
     signal.throwIfAborted()
     if(ctx.s!==original||ctx.saveId!==saveId)throw Error('角色已变更，请重新拟合。')

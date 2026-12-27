@@ -26,6 +26,7 @@ import {accents} from '../portrait/accents.js'
 import {creatorEyesOn,editedPair,eyeLimits,eyeSide} from '../portrait/creator-eyes.js'
 import {eyeFields,eyeLook,paintEye} from '../portrait/eye-settings.js'
 import {skinGroups} from '../skin/parameters.js'
+import {faceMapControls} from '../skin/face-map-controls.js'
 import {isRigged} from '../rig/modes.js'
 import {CommandError} from './errors.js'
 
@@ -94,9 +95,10 @@ function materialColors(add,look,face,fidelity){
   }
   for(const side of sides){
     const prefix='iris.'+side
-    if(fidelity){
-      const field=eyeFields.eyePupilResponse,value=eyeLook(look,side)[field.id]??field.default
-      add(prefix,'Optics · '+side,{...field,id:'pupilResponse',unit:'%'},value,v=>{
+    for(const [id,key] of [['catchlight','eyeCatchlight'],['pupilResponse','eyePupilResponse']]){
+      if(!fidelity&&key==='eyePupilResponse')continue
+      const field=eyeFields[key],value=eyeLook(look,side)[key]??field.default
+      add(prefix,'Optics · '+side,{...field,id,unit:'%'},value,v=>{
         paintEye(look,side,field.id,v)
         look.shade='studio'
       },false)
@@ -271,9 +273,9 @@ export function controlCatalog(ctx,changes=[]){
   if(b.head){
     const h=s.head
     lashControls(add,s,changes,fidelity)
-    if(['BaseColor','Normal'].some(k=>s.attachments?.['mapFace'+k]))fields('appearance','Face maps',[
+    if(['BaseColor','Normal','Roughness'].some(k=>s.attachments?.['mapFace'+k]))fields('appearance','Face maps',[
       {id:'mapFaceStrength',label:'Face map strength',min:0,max:100,unit:'%',step:1,default:100},
-      {id:'mapFaceDetail',label:'Skin detail over maps',min:0,max:100,unit:'%',step:1,default:0}
+      ...faceMapControls(s.attachments)
     ],s.look)
     fields('head','Head parameters',fidelity?headFields.map(c=>c.id==='detailScale'?{...c,label:'Fit correction'}:c):headFields,h)
     if(fidelity&&b.head.reliefCount){
