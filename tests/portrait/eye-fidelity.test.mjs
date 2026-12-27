@@ -230,3 +230,22 @@ test('round catchlight defaults off in earlier presets and round trips per eye',
     assert.throws(()=>readMaterialPreset(p))
   }
 })
+
+test('corneal highlights use the spot after cone, projected color and shadow attenuation',()=>{
+  const anchor=new Float32Array(3*24049)
+  const {material}=cornea({anchor},1,new Vector3())
+  const shader={...ShaderLib.standard,uniforms:{}}
+  try{
+    material.onBeforeCompile(shader)
+    const src=shader.fragmentShader
+    const start=src.indexOf('getSpotLightInfo(')
+    const saved=src.indexOf('eyeSpotPower[ UNROLLED_LOOP_INDEX ]')
+    const end=src.indexOf('RE_Direct(',start)
+    assert.ok(start>=0&&start<saved&&saved<end)
+    assert.match(src.slice(start,saved),/spotColor[\s\S]+getShadow\( spotShadowMap/)
+    assert.match(src.slice(saved,end),/eyeSpotDirection\[ UNROLLED_LOOP_INDEX \] = directLight.direction/)
+    assert.match(src,/power=eyeSpotPower\[i\][\s\S]+shine\+=power/)
+    assert.match(src,/gloss\*visibility[\s\S]*reflected/)
+    assert.ok(!ShaderLib.standard.fragmentShader.includes('eyeSpotPower'))
+  }finally{material.map.dispose();material.dispose()}
+})

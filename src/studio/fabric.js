@@ -144,7 +144,7 @@ SurfaceInfo surfaceAt(float facing,float nasal) {
  cavity=mix(cavity,1.,bounce);
  SkinSample tissue=sampleSkin(p,skinColor*vPigment);
  SkinMotion motion=moveSkin(tissue,p);
- CustomChannels mapped=applyMaps(tissue.pigment,tissue.rough,cavity,shade);
+ CustomChannels mapped=applyMaps(tissue.pigment,tissue.accentTint,tissue.rough,cavity,shade);
  // The color map covered the moving folds. Put their change back on top.
  tissue.pigment=max(vec3(0.),tissue.pigment+motion.colorDelta*customFace.x*mapped.detailOver);
  // New chest layers fade along the base of the neck in neutral metres.

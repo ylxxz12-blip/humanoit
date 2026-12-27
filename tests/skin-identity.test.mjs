@@ -132,6 +132,7 @@ if(process.env.SKIN_BROWSER==='1')test('live shader separates rest pigment, pore
           SkinSample s=sampleSkin(p,tone);
           if(mode==1.)gl_FragColor=vec4(.5+s.relief.slope.xy,.5+s.relief.cavity,1.);
           else if(mode==2.)gl_FragColor=vec4(s.oil,s.rough,s.sweat,1.);
+          else if(mode==3.)gl_FragColor=vec4(.5*exp(s.accentTint),1.);
           else gl_FragColor=vec4(s.pigment,1.);
         }`})
     scene.add(new T.Mesh(new T.PlaneGeometry(2,2),material))
@@ -158,6 +159,7 @@ if(process.env.SKIN_BROWSER==='1')test('live shader separates rest pigment, pore
     const base=render(),relief=render({},1),finish=render({},2),legacy=render({faceFidelity:false})
     const low=render({skinFreckles:20}),high=render({skinFreckles:85})
     const local=render({skinLocalCheekLFlush:100})
+    const mapped=render({},3),accent=render({skinLocalEyeRTone:80},3)
     const dot=new Uint8Array(mapSize*mapSize*3)
     for(let y=0;y<mapSize;y++)for(let x=0;x<mapSize;x++){
       if((x-281)**2+(y-166)**2<16)dot[3*(y*mapSize+x)]=255
@@ -175,6 +177,9 @@ if(process.env.SKIN_BROWSER==='1')test('live shader separates rest pigment, pore
       angle:changed(relief,render({skinPoreAngle:-44},1)),
       stable:changed(relief,render({skin:'#8e6462',skinBroadPattern:3,skinFinePattern:2,skinFreckles:99},1)),
       left:changed(base,local,1),right:changed(base,local,-1),
+      eye:changed(mapped,accent,-1),opposite:changed(mapped,accent,1),
+      disabled:changed(mapped,render({faceFidelity:false,skinLocalEyeRTone:80},3)),
+      noTint:changed(mapped,render({skinFinePattern:3,skinFreckles:85,skinLocalEyeRSheen:80},3)),
       sheen:changed(finish,render({skinLocalCheekLSheen:100},2)),
       unchangedFinish:changed(finish,render({skinFinePattern:1,skinSpeckSeed:20,skinBroadPattern:0},2)),
       low:changed(base,low),high:changed(base,high),nested:high.every((v,i)=>v<=low[i]),
@@ -190,6 +195,7 @@ if(process.env.SKIN_BROWSER==='1')test('live shader separates rest pigment, pore
   for(const k of ['broad','fine','pores','angle','left','sheen','low','hue'])assert.ok(result[k]>300,k)
   for(const k of ['stable','right','unchangedFinish','off','restored'])assert.equal(result[k],0,k)
   assert.ok(result.nested&&result.low<result.high)
+  assert.ok(result.eye>300&&result.opposite===0&&result.disabled===0&&result.noTint===0)
   assert.ok(result.mark>15&&result.painted>15&&result.markRestored===0)
   assert.ok(result.neck===0&&result.transition>0)
 })

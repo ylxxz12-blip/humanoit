@@ -98,7 +98,7 @@ float patchAt(vec2 p,vec2 center,vec2 size){
   return exp(-dot(q,q));
 }
 struct SkinSample {
- vec3 pigment; MicroSample relief;
+ vec3 pigment; vec3 accentTint; MicroSample relief;
  float oil; float sweat; float rough; float height; vec2 fold; vec2 variation;
 };
 SkinSample sampleSkin(vec3 p,vec3 base){
@@ -149,7 +149,7 @@ SkinSample sampleSkin(vec3 p,vec3 base){
   float weight=mix(.57,.14+.86*vFeatures.z,face);
   float freckles=density*spots.b*smoothstep(.55-.56*density,.95-.47*density,spots.b+spots.g*.32);
   float pigment=weight*freckles*skinPattern.z*2.;
-  vec3 identityTint=vec3(0.);
+  vec3 identityTint=vec3(0.),accentTint=vec3(0.);
   if(identity){
     float pixel=max(length(dFdx(p)),length(dFdy(p)));
     pigment*=1.-face;
@@ -157,7 +157,8 @@ SkinSample sampleSkin(vec3 p,vec3 base){
       vec3 local=localAccents(vec2(p.x*1000.,q.y))*front;
       oil=clamp(oil+.48*zone*local.z,0.,.9);
       rough=clamp(rough-.17*zone*local.z,.22,.94);
-      identityTint=local.y*vec3(.135,-.34,-.28)-local.x*vec3(.41,.56,.64);
+      accentTint=local.y*vec3(.135,-.34,-.28)-local.x*vec3(.41,.56,.64);
+      identityTint=accentTint;
       identityTint+=face*(pigmentField(p,skinBroadField,pixel)+pigmentField(p.zxy,skinFineField,pixel));
       if(skinFinish.w>0.&&skinPattern.z>0.){
         float marks=facialSpecks(p,cheek,nose,skinFinish.w,skinPattern.y,pixel);
@@ -199,6 +200,7 @@ SkinSample sampleSkin(vec3 p,vec3 base){
   SkinSample sampleData;
   libraryDetail(p,zone,region,relief,varied,rough);
   varied*=bodyVariation(p);
+  sampleData.accentTint=zone*accentTint;
   sampleData.relief=relief;
   sampleData.variation=vec2(broad.g,fine.g)-.5;
   vec4 chart=sampleLipChart(p);

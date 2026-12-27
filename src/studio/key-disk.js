@@ -55,6 +55,31 @@ float keyDiskShadow(sampler2D depths,vec2 size,float strength,float bias,float u
   float radius=keyDiskScale*size.y*sum.z/max(.00001,sum.y);
   float blend=saturate(radius*radius*(3./16.));
   diskVisibility=1.-strength*mix(sum.x/9.,sum.y/25.,blend);
+  // A distant blocker (e.g. a chin above the neck) can subtend a much
+  // wider penumbra. Search on both sides of the edge, otherwise the
+  // original 5x5 footprint clips the bright half of the transition.
+  if(strength>0.){
+    float reach=radius;
+    for(int i=0;i<12;i++){
+      float a=float(i)*2.399963;
+      vec2 d=vec2(cos(a),sin(a))*sqrt((float(i)+1.)/12.)*9.;
+      float gap=p.z+dot(slope,d)-unpackRGBAToDepth(texture2D(depths,p.xy+d/size));
+      float width=keyDiskScale*size.y*gap;
+      reach=max(reach,width*smoothstep(.4,1.,width/length(d)));
+    }
+    if(reach>2.5){
+      float blocked=0.;
+      for(int i=0;i<36;i++){
+        float a=float(i)*2.399963;
+        vec2 d=vec2(cos(a),sin(a))*sqrt((float(i)+.5)/36.)*min(10.,reach);
+        // Correct depth at the actual texel centre on sloping receivers.
+        vec2 tap=floor(pixel+d)+.5;
+        float z=p.z+dot(slope,tap-pixel);
+        blocked+=1.-texture2DCompare(depths,tap/size,z);
+      }
+      diskVisibility=mix(diskVisibility,1.-strength*blocked/36.,smoothstep(2.5,5.,reach));
+    }
+  }
   return diskVisibility;
 }
 #else

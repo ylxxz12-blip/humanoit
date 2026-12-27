@@ -63,3 +63,72 @@ test('a receiver keeps standard shader chunks intact and changes variant only at
   assert.equal(active.uniforms.keyDiskScale.value,0)
   material.dispose()
 })
+
+
+// SKIN_BROWSER=1 node --test tests/studio/key-disk.test.mjs
+// A synthetic half-plane blocks the left side. Move the receiver away
+// without moving the shadow boundary or changing the light diameter.
+if(process.env.SKIN_BROWSER==='1')test('a recessed receiver widens both halves of the key penumbra',async t=>{
+  const {chromium}=await import('playwright-core')
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  const material=new MeshStandardMaterial(),receiver=keyDiskReceiver(material)
+  const shader={fragmentShader:'#include <shadowmap_pars_fragment>',uniforms:{}}
+  receiver.update(1)
+  receiver.compile(shader)
+  material.dispose()
+  const rows=await page.evaluate(code=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=64;canvas.height=4
+    const gl=canvas.getContext('webgl2')
+    const program=gl.createProgram()
+    function attach(kind,source){
+      const shader=gl.createShader(kind)
+      gl.shaderSource(shader,'#version 300 es\n'+source)
+      gl.compileShader(shader)
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader))
+      gl.attachShader(program,shader)
+    }
+    attach(gl.VERTEX_SHADER,`void main(){
+      gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+    }`)
+    attach(gl.FRAGMENT_SHADER,`precision highp float;
+      #define USE_SHADOWMAP
+      #define SHADOWMAP_TYPE_PCF_SOFT
+      #define NUM_SPOT_LIGHT_SHADOWS 1
+      #define NUM_DIR_LIGHT_SHADOWS 0
+      #define saturate(x) clamp(x,0.,1.)
+      #define texture2D texture
+      uniform sampler2D depths;
+      out vec4 color;
+      float unpackRGBAToDepth(vec4 texel){return texel.r;}
+      float texture2DCompare(sampler2D map,vec2 uv,float z){return step(z,texture(map,uv).r);}
+      ${code}
+      void main(){
+        vec4 clip=vec4(gl_FragCoord.xy/64.,gl_FragCoord.y<2.?.505:.625,1.);
+        prepareKeyDisk(clip);
+        color=vec4(keyDiskShadow(depths,vec2(64.),1.,0.,0.,clip));
+      }`)
+    gl.linkProgram(program)
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+    gl.useProgram(program)
+    gl.uniform1f(gl.getUniformLocation(program,'keyDiskScale'),1)
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,64,64,0,gl.RED,gl.UNSIGNED_BYTE,
+      Uint8Array.from({length:4096},(_,i)=>i%64<32?128:255))
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    const bytes=new Uint8Array(64*4*4)
+    gl.readPixels(0,0,64,4,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
+    return [0,2].map(row=>Array.from({length:24},(_,i)=>bytes[(64*row+i+20)*4]))
+  },shader.fragmentShader.replace('#include <shadowmap_pars_fragment>',''))
+  const [near,far]=rows
+  assert.deepEqual([near[8],near[15]],[0,255])
+  assert.ok(far[8]>0&&far[15]<255&&far[8]<far[15])
+  for(const row of rows){
+    assert.deepEqual([row[0],row.at(-1)],[0,255])
+    assert.ok(row.slice(1).every((v,i)=>v>=row[i]))
+  }
+})

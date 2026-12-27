@@ -205,7 +205,7 @@ struct CustomChannels {
 };
 ${layerGLSL}
 ${posedMapsGLSL}
-CustomChannels applyMaps(inout vec3 color,inout float roughness,inout float cavity,inout float ao){
+CustomChannels applyMaps(inout vec3 color,vec3 accentTint,inout float roughness,inout float cavity,inout float ao){
   float body=step(.5,vTileUV.x);
   vec4 flags=mix(customFace,customBody,body);
   float amount=mix(customAO.x,customAO.y,body);
@@ -218,7 +218,12 @@ CustomChannels applyMaps(inout vec3 color,inout float roughness,inout float cavi
   c.clothDirection=c.ts;
   c.normalAmount=flags.y;
   c.detailOver=customFaceDetail*(1.-body);
-  if(flags.x>0.)color=mix(color,texture2D(customAlbedo,vTileUV).rgb,flags.x);
+  if(flags.x>0.){
+    // Only tint the incoming map. The procedural part already contains
+    // these local edits. Keep body tiles and zero-detail imports intact.
+    vec3 albedo=texture2D(customAlbedo,vTileUV).rgb;
+    color=mix(color,albedo*exp(accentTint*c.detailOver),flags.x);
+  }
   if(body<.5&&customRegionMap.x>=0.&&(customRegionMap.y>0.||any(greaterThan(customRegion,vec4(0.))))){
     vec3 uv=vec3(vTileUV.x,1.-vTileUV.y,customRegionMap.x);
     vec3 film=texture(customRelief,uv).rgb;

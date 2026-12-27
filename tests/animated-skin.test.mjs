@@ -36,6 +36,7 @@ test('Skin detail over a face map is off by default and follows the texture over
  assert.equal(amount(),0)
  d.dispose()
  assert.match(overrideGLSL,/c\.detailOver=customFaceDetail\*\(1\.-body\)/)
+ assert.match(overrideGLSL,/mix\(color,albedo\*exp\(accentTint\*c\.detailOver\),flags\.x\)/)
  // The live view and the texture export must share one blend.
  const calls=file=>readFileSync(new URL('../src/studio/'+file,import.meta.url),'utf8').match(/blendSurfaceNormal\(([^;]*)\);/g)
  assert.ok(calls('bake.js').every(c=>c.includes('vec3(0.,0.,1.)')))

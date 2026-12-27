@@ -88,9 +88,10 @@ export function cornea(data,side,origin){
     shader.fragmentShader=fragmentHeader+shader.fragmentShader
       .replace('#include <map_fragment>',optics)
       .replace('#include <normal_fragment_maps>',diffuseNormal)
+      .replace('#include <lights_fragment_begin>',eyeLighting)
       .replace('#include <opaque_fragment>',reflection)
   }
-  material.customProgramCacheKey=()=>'forma-eye-2'
+  material.customProgramCacheKey=()=>'forma-eye-3'
   material.addEventListener('dispose',()=>{eyeSources.delete(material);pigment.dispose()})
   let last,orient,rest,projected=false
   const source={uniforms,project(positions){
@@ -226,6 +227,18 @@ vec2 tangent=creatorEye>.5?(texture2D(irisNormalField,through).xy*2.-1.):vec2(0.
 vec3 irisN=normalize(vEyeFrame*vec3(-mix(q,inner,fidelityEye)*.049+tangent,1.));
 normal=normalize(mix(normal,irisN,corneal));
 `
+// Save each spotlight after Three has applied the cone, projected map,
+// distance falloff and shadows. Reuse the same light for the optical layer.
+const eyeLighting=`
+#if NUM_SPOT_LIGHTS > 0
+  vec3 eyeSpotPower[NUM_SPOT_LIGHTS];
+  vec3 eyeSpotDirection[NUM_SPOT_LIGHTS];
+#endif
+`+T.ShaderChunk.lights_fragment_begin.replace(
+  /(getSpotLightInfo\([^;]+;[\s\S]*?)(RE_Direct\s*\()/,
+  `$1eyeSpotPower[ UNROLLED_LOOP_INDEX ] = directLight.color;
+    eyeSpotDirection[ UNROLLED_LOOP_INDEX ] = directLight.direction;
+    $2`)
 const reflection=`
 vec3 R=reflect(-V,wetN);
 float fresnel=.022+.978*pow(1.-saturate(dot(wetN,V)),5.);
@@ -265,6 +278,21 @@ float glintAA=clamp(.45*length(fwidth(R)),.008,.23);
     float align=dot(L,up);
     float sparkle=gaussian((dot(R-L,right))/.28);
     film+=power*max(0.,align)*(.044+.33*sparkle);
+  }
+#endif
+#if NUM_SPOT_LIGHTS > 0
+  for(int i=0;i<NUM_SPOT_LIGHTS;i++){
+    vec3 L=eyeSpotDirection[i];
+    vec3 power=eyeSpotPower[i];
+    float d=length(R-L);
+    float radius=.071;
+    float disk=1.-smoothstep(radius-glintAA,radius+glintAA,d);
+    float energy=radius*radius/(radius*radius+.42*glintAA*glintAA);
+    shine+=power*(disk*18.*energy+1.1*gaussian(d/.21));
+    vec3 source=L*vEyeFrame;
+    float arc=smoothstep(.08,.48,-dot(irisPoint,source.xy));
+    focused+=power*arc*max(0.,source.z)*gaussian((length(irisPoint)-.68)/.21);
+    film+=power*max(0.,dot(L,up))*(.035+.2*gaussian(d/.32));
   }
 #endif
 float sky=smoothstep(-.18,.55,dot(up,R));
