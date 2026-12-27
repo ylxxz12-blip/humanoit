@@ -7,7 +7,7 @@ import {portraitRoutes} from '../portrait.mjs'
 import {linearPng} from '../../src/platform/linear-png.js'
 import {webServer} from '../../deploy/web.mjs'
 
-function triangle(color,texture=false,expressions=false){
+function triangle(color,texture=false,expressions=false,local=false){
   const positions=new Float32Array([-.05,-.04,0,.05,-.04,0,0,.07,.10])
   let bytes=Buffer.concat([Buffer.from(positions.buffer),Buffer.from([0,0,1,0,2,0,0,0])])
   const doc={
@@ -32,9 +32,19 @@ function triangle(color,texture=false,expressions=false){
   }
   if(expressions){
     const mesh=doc.meshes[0]
-    const names=['Smile','Ease','Focus','LookLeft','LookRight']
+    const names=local?['Smile','Ease','Focus','Side']:['Smile','Ease','Focus','LookLeft','LookRight']
+    if(local){
+      doc.nodes[0].name='Portrait'
+      const mat=doc.materials[0]
+      mat.extras={portraitOptics:'lip-scatter-cheek-specular-v1'}
+      mat.extensions={
+        KHR_materials_specular:{specularTexture:{index:0}},
+        KHR_materials_clearcoat:{clearcoatFactor:1,clearcoatTexture:{index:0},clearcoatRoughnessFactor:.211}
+      }
+      doc.extensionsUsed=Object.keys(mat.extensions)
+    }
     mesh.extras={targetNames:names}
-    mesh.weights=names.map(()=>0)
+    mesh.weights=local?[.42,.1,.6,0]:names.map(()=>0)
     mesh.primitives[0].targets=names.map(name=>{
       const shift=name==='LookLeft'?-.04:.04
       const delta=Buffer.from(Float32Array.of(0,0,0,0,0,0,shift,0,0).buffer)
@@ -99,6 +109,9 @@ try{
   const origin='http://127.0.0.1:'+server.address().port
   const requests=[],errors=[]
   console.log('Loaded browser for',editor?'full editor':'compiled dialog',dialogJS)
+  page.on('console',m=>{
+    if(m.type()==='error'&&/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())
+  })
   page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
   page.on('request',r=>{if(r.url().includes('/portrait/'))requests.push(r.url())})
   if(editor){
@@ -234,6 +247,36 @@ try{
     assert.equal((await cleanup).status(),200)
     await assert.rejects(access(root),{code:'ENOENT'})
     console.log('Photo to VaM shortcut handed V18 to the automatic fit and cleaned up')
+    const count=requests.length
+    await page.evaluate(()=>window.openPortrait())
+    const upload=dialog.getByLabel('本地人像 GLB')
+    const local={name:'head.glb',mimeType:'model/gltf-binary',buffer:triangle([1,1,1,1],true,true,true)}
+    await upload.setInputFiles(local)
+    await idle()
+    const light=dialog.getByLabel('灯光和材质')
+    assert.equal(await smile.inputValue(),'42')
+    const focus=dialog.getByRole('slider',{name:'视线上抬'})
+    const side=dialog.getByRole('slider',{name:'侧视',exact:true})
+    assert.equal(await focus.inputValue(),'60')
+    await side.press('End')
+    assert.equal(await focus.inputValue(),'0')
+    const lit=await canvas.screenshot()
+    await light.selectOption('base')
+    assert(!(await canvas.screenshot()).equals(lit))
+    await light.selectOption('studio')
+    await light.selectOption('clay')
+    assert(!(await canvas.screenshot()).equals(lit))
+    assert.equal(await side.inputValue(),'100')
+    await light.selectOption('soft')
+    assert((await canvas.screenshot()).equals(lit))
+    await upload.setInputFiles({...local,buffer:white})
+    await idle()
+    assert.equal(await dialog.locator('canvas').count(),1)
+    assert.equal(await smile.inputValue(),'0')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'detached'})
+    assert.equal(requests.length,count)
+    console.log('Offline GLB, lighting, authored expression and model replacement passed')
   }
   assert.deepEqual(errors,[])
   console.log('Portrait stage selection, white-first preview, cameras, skin swap, classic workflow and cleanup passed')

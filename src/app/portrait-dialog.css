@@ -20,3 +20,4 @@
   .portrait-actions>.portrait-actions{margin:0}
   .portrait-views{height:65vh;grid-template-columns:100%;grid-template-rows:40% 60%}
 }
+.portrait-views.portrait-single{grid-template-columns:100%;grid-template-rows:100%;height:60vh}

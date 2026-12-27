@@ -1,8 +1,32 @@
 import * as THREE from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
+import {portraitCamera,portraitRotation,setPortraitView} from '../portrait/preview-camera.js'
+import {previewLights,previewSurfaces} from '../portrait/preview-studio.js'
+import {expressPortrait,portraitWeights} from '../portrait/preview-expressions.js'
 
 async function loadHead(url){
+  if(url instanceof Blob){
+    const bytes=await url.arrayBuffer()
+    if(bytes.byteLength<20||new DataView(bytes).getUint32(0,true)!==0x46546c67)
+      throw Error('请选择包含贴图的 GLB 文件。')
+    // GLTFLoader may recover from an image request failure. Reject external
+    // dependencies before parsing so the user never reviews a partial skin.
+    const header=new DataView(bytes)
+    const size=header.getUint32(12,true)
+    if(header.getUint32(4,true)!==2||header.getUint32(16,true)!==0x4e4f534a||
+       size>bytes.byteLength-20)throw Error('需要完整的 GLB 2.0 人像文件。')
+    const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,size)))
+    for(const resource of [...(doc.buffers??[]),...(doc.images??[])]){
+      if(resource.uri!=null&&!/^data:/i.test(resource.uri))throw Error('本地预览只支持内嵌资源的 GLB。')
+    }
+    const manager=new THREE.LoadingManager()
+    manager.setURLModifier(uri=>{
+      if(!/^(blob:|data:)/i.test(uri))throw Error('本地预览只支持内嵌资源的 GLB。')
+      return uri
+    })
+    return (await new GLTFLoader(manager).parseAsync(bytes,'')).scene
+  }
   const response=await fetch(url)
   if(!response.ok)throw Error('无法读取模型，请检查任务是否已过期。')
   return (await new GLTFLoader().parseAsync(await response.arrayBuffer(),'')).scene
@@ -11,26 +35,25 @@ async function loadHead(url){
 export async function preview(views,url,stage){
   let head=await loadHead(url)
   const scene=new THREE.Scene()
-  const orientation=new THREE.Group()
-  orientation.add(head)
-  scene.add(orientation)
+  scene.add(head)
+  const framing=portraitCamera(stage?.portraitCamera??head.userData.portraitCamera)
+  const rotation=portraitRotation(stage?.photo_rotation??framing?.photoRotation)
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2))
+  renderer.setPixelRatio(THREE.MathUtils.clamp(devicePixelRatio,1.5,2))
   const canvas=renderer.domElement
   Object.assign(canvas.style,{width:'100%',height:'100%',minWidth:'0'})
   views.append(canvas)
   const camera=new THREE.OrthographicCamera(-1,1,1,-1,.01,3)
-  camera.position.set(.005,.007,.65)
   const controls=new OrbitControls(camera,canvas)
-  controls.target.set(.005,.007,.05)
+  setPortraitView(camera,controls.target,'photo',framing,rotation)
   controls.minZoom=.5
   controls.maxZoom=6
   controls.update()
-  const key=new THREE.DirectionalLight(0xfff6ed,1.9)
-  key.position.set(-1,2,3)
-  const rim=new THREE.DirectionalLight(0xffedd8,1.9)
-  rim.position.set(2,2,-2)
-  scene.add(key,rim,new THREE.HemisphereLight(0xfffafa,0xd9dcf7,1.48))
+  const lights=previewLights(renderer)
+  scene.add(lights.base,lights.studio,lights.soft)
+  let surfaces=previewSurfaces(head),studio='soft'
+  lights.show(studio)
+  surfaces.show(studio)
   // Orbit, layout and hair changes can all request the same frame.
   let frame=0
   function render(){
@@ -44,7 +67,8 @@ export async function preview(views,url,stage){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(!w||!h)return
     const width=stage ? .14 : .115
-    const size=library?Math.max(.204,.18*h/w):Math.max(.14,width*h/w)
+    const size=library?Math.max(.204,.18*h/w):framing?
+      framing.orthoScale*.5*Math.max(1,framing.aspect*h/w):Math.max(.14,width*h/w)
     Object.assign(camera,{left:-size*w/h,right:size*w/h,top:size,bottom:-size})
     camera.updateProjectionMatrix()
     renderer.setSize(w,h,false)
@@ -71,54 +95,43 @@ export async function preview(views,url,stage){
     controls.dispose()
     removePanel?.()
     library?.dispose()
+    surfaces.dispose()
+    lights.dispose()
     release(scene)
     renderer.dispose()
     renderer.forceContextLoss()
   }
-  // GNM exports row vectors in the photo pose. R * v as a column
-  // gives the same standard frontal coordinates as v @ R.T in Python.
-  const rotation=stage?.photo_rotation
-  dispose.calibrated=Array.isArray(rotation)&&rotation.length===3&&rotation.every(
-    row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite))
+  dispose.calibrated=!!rotation
   dispose.view=mode=>{
-    orientation.quaternion.identity()
-    if(mode!=='photo'&&dispose.calibrated){
-      const matrix=new THREE.Matrix4().set(...rotation[0],0,...rotation[1],0,...rotation[2],0,0,0,0,1)
-      orientation.quaternion.setFromRotationMatrix(matrix).normalize()
-    }
-    const photo=mode==='photo'
-    const radians=THREE.MathUtils.degToRad(photo?0:mode)
-    controls.target.set(photo ? .005 : 0,.007,0)
-    camera.position.set(controls.target.x+.65*Math.sin(radians),.007,.65*Math.cos(radians))
-    camera.zoom=1
-    camera.updateProjectionMatrix()
+    setPortraitView(camera,controls.target,mode,framing,rotation)
     controls.update()
     render()
   }
-  // A globe, tear line or brow may carry only a subset of the skin keys.
-  // Match by name on each object, never by the skin's target order.
-  const dictionary=head.getObjectByName('Skin')?.morphTargetDictionary
-  dispose.expressions=new Set(Object.keys(dictionary??{}))
-  let weights={}
+  dispose.studio=mode=>{
+    studio=mode
+    lights.show(mode)
+    surfaces.show(mode)
+    render()
+  }
+  dispose.defaults=portraitWeights(head)
+  dispose.expressions=new Set(Object.keys(dispose.defaults))
+  let weights=dispose.defaults
   dispose.express=values=>{
     weights=values
-    head.traverse(obj=>{
-      if(!obj.morphTargetDictionary)return
-      for(const [name,value] of Object.entries(weights)){
-        const index=obj.morphTargetDictionary[name]
-        if(index!==undefined)obj.morphTargetInfluences[index]=value
-      }
-    })
+    expressPortrait(head,weights)
     render()
   }
   // Keep camera, zoom and expression when switching surface materials.
   dispose.switchModel=async url=>{
     const next=await loadHead(url)
     if(closed)return release(next)
-    orientation.remove(head)
+    surfaces.dispose()
+    scene.remove(head)
     release(head)
     head=next
-    orientation.add(head)
+    surfaces=previewSurfaces(head)
+    surfaces.show(studio)
+    scene.add(head)
     dispose.express(weights)
   }
   dispose.toggleHair=async (url,panel,status)=>{

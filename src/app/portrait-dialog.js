@@ -32,18 +32,31 @@ function expressionPanel(viewer){
     viewer.express(weights)
   }
   for(const [label,key,opposite] of [
-    ['微笑','Smile'],['唇周放松','Ease'],['视线上抬','Focus'],['左右视线','LookRight','LookLeft']
+    ['微笑','Smile'],['唇周放松','Ease'],['视线上抬','Focus'],['左右视线','LookRight','LookLeft'],
+    ['侧视','Side']
   ]){
     if(!viewer.expressions.has(key)||opposite&&!viewer.expressions.has(opposite))continue
-    const input=attr(h('input'),{type:'range',min:opposite?-100:0,max:100,value:0,'aria-label':label})
+    const amount=(viewer.defaults[key]??0)-(viewer.defaults[opposite]??0)
+    const input=attr(h('input'),{type:'range',min:opposite?-100:0,max:100,
+      value:Math.round(amount*100),'aria-label':label})
     const output=h('output')
     sliders.push({input,output,key,opposite})
-    input.oninput=()=>update(false)
+    input.oninput=()=>{
+      // Side and Focus in single-sided exports are alternate gaze poses.
+      if(key==='Side'||key==='Focus'){
+        const other=sliders.find(s=>s.key===(key==='Side'?'Focus':'Side'))
+        if(other&&other.input.valueAsNumber+input.valueAsNumber>100)
+          other.input.value=100-input.valueAsNumber
+      }
+      update(false)
+    }
     panel.append(h('label','',label,input,output))
   }
   if(!sliders.length)return
-  panel.append(div('portrait-actions',compare,reset,info('表情仅供预览。下载的模型保留控制项，初始为中性。')))
-  update(false)
+  panel.append(div('portrait-actions',compare,reset,info('表情仅供预览，不改动模型文件。')))
+  // Reflect the file's initial pose without quantizing or reapplying it.
+  for(const {input,output} of sliders)output.value=input.value+'%'
+  compare.disabled=reset.disabled=sliders.every(({input})=>input.valueAsNumber===0)
   return panel
 }
 
@@ -143,14 +156,20 @@ export function portraitDialog(ctx,modal){
     workspace.replaceChildren(...nodes)
   }
   async function inspect(url,stage){
-    const photo=attr(h('img'),{src:photoURL,alt:'参考照片'})
+    const photo=photoURL&&attr(h('img'),{src:photoURL,alt:'参考照片'})
     const views=div('portrait-views',photo)
+    if(!photo)views.classList.add('portrait-single')
     replaceViews(views)
     const {preview}=await import('./portrait-preview.js')
     if(!dialog.open)return
     const viewer=await preview(views,url,stage)
     if(!dialog.open)return viewer()
     dispose=viewer
+    const modes=[['soft','柔光棚灯'],['studio','轮廓棚灯'],['base','基础预览']]
+    if(!photo)modes.push(['clay','白模检查'])
+    actions.append(select('灯光和材质',modes,'soft',mode=>viewer.studio(mode)))
+    const expressions=expressionPanel(viewer)
+    if(expressions)views.after(expressions)
     return views
   }
   async function stages(){
@@ -168,8 +187,6 @@ export function portraitDialog(ctx,modal){
     actions.replaceChildren(h('strong','',prefix),transfer(base+'white.glb',report),links)
     const views=await inspect(base+'white.glb',report)
     if(!views)return
-    const expressions=expressionPanel(dispose)
-    if(expressions)views.after(expressions)
     const switcher=div('choose')
     const note='拖动旋转，滚轮缩放。单张正面照无法验证侧脸深度。'
     let current='white'
@@ -224,6 +241,28 @@ export function portraitDialog(ctx,modal){
     actions.prepend(hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
     status.textContent='常规贴图预览。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。角色拟合仅使用几何，照片材质和眼球保存在带贴图 GLB 中。'
   }
+  const local=attr(h('input'),{type:'file',accept:'.glb',hidden:'','aria-label':'本地人像 GLB'})
+  const openLocal=button('预览本地人像 GLB',()=>local.click(),'Upload','secondary')
+  local.onchange=()=>{
+    const model=local.files[0]
+    local.value=''
+    if(!model)return
+    task(async()=>{
+      dialog.style.width='min(1120px,94vw)'
+      tools.replaceChildren(openLocal,local)
+      main.replaceChildren(tools,status,actions,workspace)
+      actions.replaceChildren()
+      status.textContent='正在浏览器中读取人像。'
+      const views=await inspect(model)
+      if(!views)return
+      const cameras=div('choose')
+      if(dispose.calibrated)cameras.append(button('原照角度',()=>dispose.view('photo')))
+      for(const [angle,label] of [[0,'正面'],[-45,'左侧 45°'],[45,'右侧 45°'],[90,'侧脸']])
+        cameras.append(button(label,()=>dispose.view(angle)))
+      actions.prepend(cameras)
+      status.textContent=model.name+' · 仅在本地预览。拖动旋转，滚轮缩放。切换灯光和材质可对比同一表情。'
+    })
+  }
   function marks(event){
     if(!path||!frame.isConnected||event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.type!=='ahmr-marks')return
     task(async()=>{
@@ -254,5 +293,5 @@ export function portraitDialog(ctx,modal){
     window.removeEventListener('message',marks)
     discard()
   },{once:true})
-  main.append(status,file,info('照片仅在运行编辑器的主机处理。关闭窗口后清理任务，最长保留一小时。首次运行需下载约 2 GB 模型。'),run,toVam,info('照片转 VaM 会自动完成 GNM 建模和 V18 精修。G2F 女性基模从当前浏览器本地读取。'),transfer(),button('动态梳理室 · 导入 GLB 和 DATA',()=>launchSalon(),'Brush','secondary'))
+  main.append(status,file,info('照片仅在运行编辑器的主机处理。关闭窗口后清理任务，最长保留一小时。首次运行需下载约 2 GB 模型。'),run,toVam,info('照片转 VaM 会自动完成 GNM 建模和 V18 精修。G2F 女性基模从当前浏览器本地读取。'),transfer(),openLocal,local,button('动态梳理室 · 导入 GLB 和 DATA',()=>launchSalon(),'Brush','secondary'))
 }
