@@ -23,7 +23,7 @@ function preview(im,limit){
 
 // Sample at pixel centres. The same triangle walker is used for visibility
 // in each camera and for resampling into the one shared UV atlas.
-function walk(width,height,uv,a,b,c,visit){
+export function walk(width,height,uv,a,b,c,visit){
   const ax=uv[2*a]*width-.5,ay=uv[2*a+1]*height-.5
   const bx=uv[2*b]*width-.5,by=uv[2*b+1]*height-.5
   const cx=uv[2*c]*width-.5,cy=uv[2*c+1]*height-.5
@@ -38,7 +38,7 @@ function walk(width,height,uv,a,b,c,visit){
   }
 }
 const mix=(a,b,c,u,v,w)=>a*u+b*v+c*w
-function source(image,weight,view,positions,triangles){
+export function projectSurface(view,positions,triangles){
   const m=projection(view).elements,v=makeLens(view).matrixWorldInverse.elements
   const n=positions.length/3,uv=new Float32Array(n*2),depth=new Float32Array(n)
   const size=640,zbuf=new Float32Array(size*size).fill(Infinity)
@@ -62,7 +62,7 @@ function source(image,weight,view,positions,triangles){
     const cos=(nx*v[2]+ny*v[6]+nz*v[10])/(Math.hypot(nx,ny,nz)||1)
     facing[k/3]=ramp((cos-.18)/.62)
   }
-  return {image,weight:weight*.01,uv,depth,size,zbuf,facing}
+  return {uv,depth,size,zbuf,facing}
 }
 
 function brushes(points,base,uv,im,frame){
@@ -157,7 +157,7 @@ export function textureTools({input,uv,base,triangles,photos,frame,pose,lens}){
       const img=photos.get(i)
       if(!img)throw Error('融合需要 0'+(i+1)+' 的参考图。请打开工程 ZIP 或将该权重归零。')
       if(!cache.has(img))cache.set(img,preview(readPNG(img.bytes),1600))
-      sources.push(source(cache.get(img),weight,lens(state,i),pose(state,i),triangles))
+      sources.push({image:cache.get(img),weight:weight*.01,...projectSurface(lens(state,i),pose(state,i),triangles)})
     })
     return compose(get(fast?1024:Infinity),base,uv,triangles,frame,state.paint,sources)
   }

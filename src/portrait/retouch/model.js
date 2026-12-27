@@ -4,7 +4,7 @@ import {iris} from './forms.js'
 import {textureTools} from './texture.js'
 import {calibratedView,writeCameras} from './calibration.js'
 import {chunks,writeGlb} from '../../rig/sparse.js'
-import {createShape,degrees,initialState,regions,validateState} from './shape.js'
+import {angles,createShape,degrees,initialState,regions,validateState} from './shape.js'
 
 const triple=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)
 const valid=(ok,msg='无法读取头模数据，请使用原始 GNM GLB。')=>{if(!ok)throw Error(msg)}
@@ -204,6 +204,13 @@ export async function openHead(input,photos=new Map()){
     streams.set(i,{rest,id,live,kind,adjusted})
   }
   const lens=(state,i)=>calibratedView(views[i],state.cameras[i])
+  // In a calibrated job the photo order need not match the default turntable.
+  const viewLabel=(state,i)=>{
+    if(!calibrated)return angles[i]
+    const {pos,target}=lens(state,i)
+    const yaw=Math.round(Math.atan2(pos[0]-target[0],pos[2]-target[2])*180/Math.PI)
+    return yaw?(yaw>0?'左 ':'右 ')+Math.abs(yaw)+'°':'正面'
+  }
   function posed(state,i,strength=1){
     const v=deform(state).positions
     const id=p.targets?.[i-1]?.POSITION
@@ -316,7 +323,7 @@ export async function openHead(input,photos=new Map()){
     }
     return writeGlb(doc,output)
   }
-  return {bytes,model,state,initial,parts,transform,base,streams,tex,textureKey,bakedOnly,lens,posed,
+  return {bytes,model,state,initial,parts,transform,base,streams,tex,textureKey,bakedOnly,lens,viewLabel,posed,
     canBindLids:shape.form.canBindLids,formPins:shape.form.pins,label:shape.form.label,normal:shape.source,triangles,views,poses,index,
     pins:shape.pins,pick:shape.pick,check,deform,bake,calibrated}
 }

@@ -11,6 +11,7 @@ import {readProject,writeProject} from '../../src/portrait/retouch/project.js'
 import {adopt,describe,record,restore} from '../../src/portrait/retouch/history.js'
 import {blankCamera,forms} from '../../src/portrait/retouch/parameters.js'
 import {calibrate,calibratedView,projection} from '../../src/portrait/retouch/calibration.js'
+import {fitDepth} from '../../src/portrait/retouch/depth-fit.js'
 import {Vector3} from 'three'
 import {linearPng} from '../../src/platform/linear-png.js'
 import {readPNG} from '../../src/portrait/retouch/texture.js'
@@ -388,4 +389,151 @@ test('the CLI protects the front when switching lid profiles and records an unlo
   assert.equal(head.state.bindLids,true)
   assert.deepEqual(head.state.form.lowerLid,[.1,.1])
   assert.deepEqual(restore(head.state,0,head.check),head.initial)
+})
+
+// Three separate cameras see the same synthetic nose displacement.
+async function depthExample(){
+  const bytes=fixture({modify(json){
+    const c=json.extras.referenceCameras
+    for(const [i,x] of [[1,-.72],[2,.72],[3,.48]])c[i]={...c[0],pos:[x,.01,1.1],target:[0,0,.1]}
+  }})
+  const head=await openHead(bytes),truth=structuredClone(head.state)
+  truth.values.noseTip=.78
+  function observations(state){
+    return {model:head.model,views:[2,3,4].map(view=>{
+      const pose=Number(view===3),strength=.75
+      const v=head.posed(state,pose,strength),m=projection(head.lens(state,view-1))
+      const points=[0,1,2,3,4,5].map(vertex=>{
+        const p=new Vector3().fromArray(v,vertex*3).applyMatrix4(m)
+        return {vertex,x:(p.x+1)/2,y:(1-p.y)/2}
+      })
+      return {view,pose,strength,holdout:view===4,points}
+    })}
+  }
+  return {bytes,head,truth,observations,spec:observations(truth)}
+}
+
+test('joint depth keeps the front, expression, cameras and evaluation views separate',async()=>{
+  const {head,spec,observations,truth}=await depthExample()
+  const original=structuredClone(head.state)
+  const {state,metrics}=fitDepth(head,head.state,spec)
+  assert.deepEqual(head.state,original)
+  const actual=head.deform(state).positions,expected=head.deform(truth).positions
+  assert.ok(actual.every((x,i)=>Math.abs(x-expected[i])<.00003))
+  assert.equal(state.pose,0)
+  assert.deepEqual(state.cameras,original.cameras)
+  assert.ok(metrics.maxFrontPx<.001&&metrics.maxMm<1)
+  for(const v of metrics.views)assert.ok(v.afterPx<v.beforePx)
+  spec.views[2].points[1].x+=.02
+  assert.deepEqual(fitDepth(head,head.state,spec).state,state)
+  assert.throws(()=>fitDepth(head,truth,observations(truth)),/原参数/)
+  const brush={vertex:1,radius:24,pair:true,dx:0,dy:0,dz:2}
+  truth.sculpt.push(brush)
+  const plan={...observations(truth),brushes:[{vertex:1,radius:24}]}
+  const first=fitDepth(head,head.state,plan)
+  assert.equal(first.state.sculpt.length,1)
+  assert.ok(first.state.sculpt[0].dz>0)
+  assert.deepEqual(head.state,original)
+  const edited=structuredClone(first.state)
+  edited.sculpt[0].dz=.15
+  assert.equal(fitDepth(head,edited,plan).state.sculpt.length,1)
+})
+
+test('joint depth rejects ambiguous, uncalibrated or insufficient constraints',async()=>{
+  const {head,spec}=await depthExample()
+  const run=s=>fitDepth(head,head.state,s)
+  assert.throws(()=>fitDepth(head,{...head.state,lock:false},spec),/锁定/)
+  const uncalibrated=await openHead(fixture({skin:true}))
+  assert.throws(()=>fitDepth(uncalibrated,uncalibrated.state,spec),/标定/)
+  assert.throws(()=>run({...spec,model:'other'}),/不匹配/)
+  assert.throws(()=>run({...spec,brushes:[{vertex:1,radius:1}]}),/半径/)
+  const [a,b,c]=spec.views
+  for(const views of [[a],[a,a],[a,c],[null,b],[{...a,view:1},b],[{...b,pose:2},a]])
+    assert.throws(()=>run({...spec,views}))
+  const p=a.points[0]
+  for(const change of [{weight:0},{x:NaN},{y:1.1},{vertex:999},{vertex:1}]){
+    assert.throws(()=>run({...spec,views:[{...a,points:[{...p,...change},...a.points.slice(1)]},b]}))
+  }
+  assert.throws(()=>run({...spec,views:[{...a,points:a.points.map(p=>({...p,y:0}))},b]}),/有效点不足/)
+  const same=await openHead(fixture({modify(json){
+    json.extras.referenceCameras[1]=head.views[1]
+    json.extras.referenceCameras[2]=head.views[1]
+  }}))
+  assert.throws(()=>fitDepth(same,same.state,{...spec,views:[a,{...a,view:3}]}),/夹角/)
+})
+
+test('CLI saves a reversible joint edit, private detector input and separate metrics',async t=>{
+  const {bytes,spec}=await depthExample()
+  const temp=await mkdtempDisposable(join(tmpdir(),'joint-'))
+  t.after(()=>temp.remove())
+  const path=name=>join(temp.path,name)
+  const png=linearPng(Uint8Array.of(90,90,90),1,1,3)
+  await writeFile(path('in.zip'),writeProject(bytes,new Map([1,2,3].map(i=>[i,{type:'image/png',bytes:png}]))))
+  await writeFile(path('points'),JSON.stringify(spec))
+  const run=(...args)=>execFileSync(process.execPath,['scripts/portrait-retouch.mjs',path('in.zip'),...args],{stdio:'pipe'})
+  run('--depth-source',path('src'))
+  assert.deepEqual(JSON.parse(await readFile(path('src/source.json'))).views,[2,3,4])
+  assert.deepEqual(await readFile(path('src/03.image')),Buffer.from(png))
+  assert.throws(()=>run('--depth-source',path('src')))
+  const solve=['--fit-depth',path('points'),'--metrics',path('metrics')]
+  assert.throws(()=>run(...solve,'--set','lock=false'))
+  run(...solve,'--out',path('result.zip'),'--author','AI','--note','joint fit')
+  const {head,photos}=await readProject(await readFile(path('result.zip')))
+  assert.equal(photos.size,3)
+  assert.equal(head.state.history.length,1)
+  assert.equal(head.state.history[0].note,'joint fit')
+  assert.deepEqual(restore(head.state,0,head.check),head.initial)
+  assert.ok(JSON.parse(await readFile(path('metrics'))).views[2].holdout)
+  assert.throws(()=>run(...solve))
+})
+
+test('surface skin is independent of photo and old material bytes, preserving mesh and edits',async t=>{
+  const dir=await mkdtempDisposable(join(tmpdir(),'skin-study-'))
+  t.after(()=>dir.remove())
+  const path=name=>join(dir.path,name)
+  function model(fill){
+    return fixture({modify(d,bytes){
+      const p=d.meshes[0].primitives[0]
+      p.material=0
+      d.materials=[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicRoughnessTexture:{index:1}},
+        normalTexture:{index:2}}]
+      d.bufferViews.push({...d.bufferViews[5]},{...d.bufferViews[5]})
+      d.textures=[0,1,2].map(source=>({source}))
+      d.images=[5,7,8].map(bufferView=>({bufferView,mimeType:'image/png'}))
+      const uv=new Float32Array(bytes.buffer,d.bufferViews[3].byteOffset,14)
+      uv.set([0,0,.5,0,1,0,0,1,.5,1,1,1,.5,0])
+      // Deliberately not decodable: the shader must never read the old maps.
+      bytes.fill(fill,d.bufferViews[5].byteOffset,d.bufferViews[5].byteOffset+4)
+    }})
+  }
+  const src=await openHead(model(12))
+  const plan={size:64,tone:[184,134,108],brows:false,triangles:Array.from(src.triangles),
+    anchors:Array.from({length:68},()=>[0,.5,1,.5,2,0]),
+    masks:Object.fromEntries(['upper_lip','lower_lip','mouth_sock','eye_sockets','ears'].map(k=>[k,Array(7).fill(0)]))}
+  await writeFile(path('bindings'),JSON.stringify(plan))
+  const run=out=>execFileSync(process.execPath,['scripts/portrait-skin.mjs',path('source.zip'),
+    path('bindings'),path(out)],{stdio:'pipe'})
+  const edit=record(src.state,{...src.state,values:{...src.state.values,noseTip:.4}},'AI','depth')
+  for(const i of [12,99]){
+    const h=await openHead(model(i))
+    const photos=new Map([[0,{type:'image/png',bytes:linearPng(Uint8Array.of(i,0,0),1,1,3)}]])
+    await writeFile(path('source.zip'),writeProject(h.bake(edit),photos))
+    run(String(i))
+    const {head,photos:kept}=await readProject(await readFile(path(i+'/Portrait.zip')))
+    assert.deepEqual(kept,photos)
+    assert.deepEqual(head.state,edit)
+    assert.deepEqual(head.deform(edit).positions,src.deform(edit).positions)
+    assert.equal(head.tex.get().width,64)
+    assert.equal(head.tex.get().height,64)
+    assert.deepEqual(restore(head.state,0,head.check),head.initial)
+    assert.throws(()=>run(String(i)))
+  }
+  for(const name of ['BaseColor.png','Normal.png','Roughness.png','Portrait.glb']){
+    assert.deepEqual(await readFile(path('12/'+name)),await readFile(path('99/'+name)))
+  }
+  const mr=readPNG(await readFile(path('12/Roughness.png')))
+  assert.ok(mr.pixels.every((x,i)=>i%3!==2||x===0))
+  plan.triangles.reverse()
+  await writeFile(path('bindings'),JSON.stringify(plan))
+  assert.throws(()=>run('mismatch'),/拓扑/)
 })

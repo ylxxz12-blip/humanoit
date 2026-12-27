@@ -1,6 +1,6 @@
 import {mountTools} from './portrait-retouch-tools.js'
 import {adopt,record,difference} from '../portrait/retouch/history.js'
-import {angles,setDepth,setMirror} from '../portrait/retouch/shape.js'
+import {setDepth,setMirror} from '../portrait/retouch/shape.js'
 import {readProject,writeProject,maxPhoto,maxUpload} from '../portrait/retouch/project.js'
 import {mountPanel} from './portrait-retouch-panel.js'
 import {createViewer} from './portrait-retouch-view.js'
@@ -18,7 +18,6 @@ const pressed=(button,value)=>button.setAttribute('aria-pressed',String(value))
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const depth=(state,{id,pair},side)=>pair?state.values[id][side]:state.values[id]
 const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
-const motionNames=['正面原表情','侧看浅笑','低头垂眸','垂睑放松','侧看微笑','侧看抿唇','微抬嘴角','露齿微笑']
 function paintRange(input,amount,zero){
   input.style.setProperty('--lo',Math.min(amount,zero)+'%')
   input.style.setProperty('--hi',Math.max(amount,zero)+'%')
@@ -116,7 +115,7 @@ export function openRetouch(parent=document.body,source){
     view.compare(linked&&!visible)
   }
   function angle(){
-    $('#angle').textContent=index<0?'自由旋转':('0'+(index+1)+'　'+angles[index])
+    $('#angle').textContent=index<0?'自由旋转':('0'+(index+1)+'　'+head.viewLabel(state,index))
     stops.forEach((b,i)=>pressed(b,i===index))
     $('#match').disabled=index<0||!head.calibrated||index>head.poses.length
     compare();advanced.angleChanged()
@@ -142,6 +141,11 @@ export function openRetouch(parent=document.body,source){
     if(!head)return
     $('#name').textContent=(changed()?'●  ':'')+name
     $('#name').dataset.changed=String(changed())
+    stops.forEach((b,i)=>{
+      const label=head.viewLabel(state,i),caption=b.querySelector('b')
+      if(caption.textContent!==label)caption.textContent=label
+    })
+    if(index>=0)$('#angle').textContent='0'+(index+1)+'　'+head.viewLabel(state,index)
     $('#undo').disabled=!undo.length
     $('#redo').disabled=!redo.length
     $('#lock').checked=state.lock;$('#mirror').checked=state.mirror
@@ -316,7 +320,7 @@ export function openRetouch(parent=document.body,source){
         zoom(scale*Math.exp(-.001*e.deltaY))
       },{passive:false})
       $('#pose').replaceChildren(...['正面原表情',...head.poses].map((label,i)=>
-        new Option((i?'0'+(i+1)+'  ':'')+(head.calibrated&&motionNames[i]||label),i)))
+        new Option((i?i+'  ':'')+label,i)))
       $('.expression').hidden=!head.poses.length
       $('#match').hidden=!head.calibrated||!head.poses.length
       $('#mode').textContent=head.calibrated?'照片标定机位':'标准机位 · 角度为估计值'
@@ -373,6 +377,7 @@ export function openRetouch(parent=document.body,source){
       throw error
     }
     dirtyPhotos=true
+    advanced.photosChanged(updates)
     refreshPhotos();comparePhoto=true;compare();redraw()
     message('已载入参考图。保存工程时会包含这些照片。')
   })))
@@ -438,11 +443,12 @@ export function openRetouch(parent=document.body,source){
       const files={},bar=$('progress')
       bar.max=8;bar.value=0
       for(let i=0;i<8;i++){
-        $('.veil span').textContent='渲染 0'+(i+1)+' / 08　'+angles[i]
+        const label=head.viewLabel(state,i)
+        $('.veil span').textContent='渲染 0'+(i+1)+' / 08　'+label
         await nextFrame()
         if(closed)return
         const image=view.capture(i,paired?i:null)
-        files['0'+(i+1)+'-'+angles[i]+'.png']=new Uint8Array(await (await shot(image)).arrayBuffer())
+        files['0'+(i+1)+'-'+label+'.png']=new Uint8Array(await (await shot(image)).arrayBuffer())
         bar.value=i+1
       }
       download(zipSync(files,{level:0}),name+(paired?'-matched':'-fixed')+'.zip','application/zip')

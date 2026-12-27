@@ -1,4 +1,4 @@
-import {regions,angles} from './shape.js'
+import {regions} from './shape.js'
 import {forms,optics} from './parameters.js'
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const fields=[...regions,...forms,...optics]
@@ -43,11 +43,11 @@ export function describe({path,from,to},locate=()=>'' ){
     }
     return out
   }
-  if(group==='blend')return [line(angles[id]+' 贴图融合',from,to,'%')]
+  if(group==='blend')return [line('机位 0'+(Number(id)+1)+' 贴图融合',from,to,'%')]
   if(Object.hasOwn(title,group))return [line(title[group],from,to)]
   const cam=group==='cameras',f=fields.find(x=>x.id===(cam?side:id))
   const suffix=cam?'':side==null?'':side==='0'?' · 左':' · 右'
-  const label=(cam?angles[id]+' ':'')+(f?.label??id)+suffix
+  const label=(cam?'机位 0'+(Number(id)+1)+' ':'')+(f?.label??id)+suffix
   return [line(label,from,to,f?.unit&&f.unit!=='mm'?f.unit:' mm')]
 }
 // A record is a sparse transaction. Never execute paths supplied by a file.

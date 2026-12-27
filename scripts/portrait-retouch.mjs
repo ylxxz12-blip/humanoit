@@ -1,9 +1,11 @@
 // Shared with the editor. Each invocation makes at most one new authored edit.
-import {readFile,writeFile,stat} from 'node:fs/promises'
+import {mkdir,readFile,writeFile,stat} from 'node:fs/promises'
+import {join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {readProject,writeProject,maxUpload} from '../src/portrait/retouch/project.js'
 import {adopt,describe,record} from '../src/portrait/retouch/history.js'
 import {calibrate} from '../src/portrait/retouch/calibration.js'
+import {fitDepth} from '../src/portrait/retouch/depth-fit.js'
 import {setMirror} from '../src/portrait/retouch/shape.js'
 
 function assign(s,expr){
@@ -26,14 +28,32 @@ const json=async path=>{
   return JSON.parse(await readFile(path,'utf8'))
 }
 async function main(){
-  const flags=['params','apply','out','author','note','report','calibrate','set','sculpt','paint']
+  const flags=['params','apply','out','author','note','report','calibrate','set','sculpt','paint','fit-depth','metrics','depth-source']
   const {values:o,positionals}=parseArgs({allowPositionals:true,options:Object.fromEntries(flags.map(name=>
     [name,{type:'string',multiple:['set','sculpt','paint'].includes(name)}]))})
   const [input]=positionals
-  if(positionals.length!==1||(!o.params&&!o.out&&!o.report))
-    throw Error('Usage: node scripts/portrait-retouch.mjs MODEL.glb|PROJECT.zip [--apply EDIT.json] [--set field=value] [--author NAME --note NOTE] [--params NEW.json] [--out NEW.glb|NEW.zip] [--report NEW.json]')
+  if(positionals.length!==1||(!o.params&&!o.out&&!o.report&&!o.metrics&&!o['depth-source']))
+    throw Error('Usage: node scripts/portrait-retouch.mjs MODEL.glb|PROJECT.zip [--apply EDIT.json] [--set field=value] [--fit-depth PAIRS.json --metrics NEW.json] [--author NAME --note NOTE] [--params NEW.json] [--out NEW.glb|NEW.zip] [--report NEW.json]')
+  if(o.metrics&&!o['fit-depth'])throw Error('--metrics requires --fit-depth.')
+  if(o['fit-depth']&&(o.calibrate||o.set||o.sculpt||o.paint))throw Error('请先保存机位与手工修改，再单独求解联合深度。')
   if((await stat(input)).size>maxUpload)throw Error('File exceeds 280 MiB.')
   const {head,photos}=await readProject(await readFile(input))
+  // The optional Front V3 detector consumes exactly the editor's validated
+  // topology and numbered photos. Never use archive paths as output names.
+  if(o['depth-source']){
+    const dir=o['depth-source']
+    if(Object.keys(o).length!==1||!head.calibrated||!head.state.lock)
+      throw Error('单独使用 --depth-source，工程须有标定机位且已锁定正面。')
+    const views=[...photos.keys()].sort().filter(i=>i>0)
+    if(views.length<2)throw Error('请提供至少两张辅助机位参考图。')
+    await mkdir(dir,{mode:0o700})
+    const save=(name,data)=>writeFile(join(dir,name),data,{flag:'wx',mode:0o600})
+    await save('source.json',JSON.stringify({model:head.model,poses:head.poses,mirror:head.state.mirror,views:views.map(i=>i+1)}))
+    await save('positions.f32',head.deform(head.state).positions)
+    await save('triangles.u32',Uint32Array.from(head.triangles))
+    for(const i of views)await save('0'+(i+1)+'.image',photos.get(i).bytes)
+    return
+  }
   const by=o.author??'脚本',note=o.note??''
   if(!by.trim()||by.length>80||note.length>240)throw Error('作者或修改备注太长。')
   const prev=o.apply?adopt(head.state,head.check(await json(o.apply)),head.check,by,note):head.state
@@ -54,9 +74,12 @@ async function main(){
     draft.cameras[i]=fit.offset
     console.log('Camera RMS (1200px)',fit.before.toFixed(2),'→',fit.after.toFixed(2))
   }
-  const state=head.check(record(prev,head.check(draft),by,note))
+  const fit=o['fit-depth']&&fitDepth(head,draft,await json(o['fit-depth']))
+  if(fit)console.table(fit.metrics.views)
+  const state=head.check(record(prev,fit?fit.state:head.check(draft),by,note||(fit?'多视角联合深度':'')))
   head.deform(state)
   const save=(path,data)=>writeFile(path,data,{flag:'wx'})
+  if(o.metrics)await save(o.metrics,JSON.stringify(fit.metrics,null,2)+'\n')
   if(o.out){
     if(!/\.(glb|zip)$/i.test(o.out))throw Error('Expected a new .glb or .zip output file.')
     const glb=head.bake(state)

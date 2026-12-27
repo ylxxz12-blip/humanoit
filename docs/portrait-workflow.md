@@ -29,6 +29,12 @@ V3 确认正面，V4 分机位查偏差，V5 统一几何与贴图，V6 精修�
 
 在「预览本地人像 GLB」中加载新导出的 Portrait.glb。保持同一机位和表情，在「柔光棚灯」和「柔光棚灯 · 右主光」间切换，检查鼻尖、颧部、眼下和唇面的反光。预览会读取分区材质的散射与颧部反射系数，沿用已标定的法线强度。基础预览可查看原 GLB 材质。浏览器中的散射为近似效果，最终复核使用同机位、同光照的 Cycles 渲染。
 
+## 可选的深度拟合和独立肤质复核
+
+在同一头模上校准各机位、选好各自的表情后，可在精修的「相机」页收录多个机位的对应点，锁定正面后联合拟合。命令行使用 [联合深度](portrait-retouch.md#联合深度)。原始 Front V3 拓扑也支持从相邻仓库 `HumanReconstruct/tools/front_v3` 运行 `bash front.sh multiview` 自动提取对应点并保存一条可撤销的修改。
+
+检查正面是否依赖原照时，直接运行该目录的 `bash front.sh skin-study`，输入当前 GLB 或 ZIP，在新目录生成独立材质。按同一取景分别看白模、无眉皮肤、带眉皮肤和原贴图。换侧光确认上睑折痕、鼻翼、口唇和下颌体积。各版本应只有皮肤底色、粗糙度、法线以及材质来源记录的差异。保留旧工程，确认结构后再处理肤质细节。
+
 ## 修改工具后的验证
 
 在 humanoit 根目录运行 `node --test tests/portrait/retouch.test.mjs tests/platform/portrait*.test.mjs`、`npm run build:web`、`node scripts/qa/portrait-stages.mjs` 和资源审计。浏览器检查优先使用当前环境配置的 Chromium。合成用例不依赖私人模型。若工作区提供了获准使用的测试工程，再实际验证该工程的鼠标、滑块、脚本、保存和重开。

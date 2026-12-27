@@ -1,7 +1,7 @@
 import {forms,optics,blankCamera} from '../portrait/retouch/parameters.js'
 import {describe,difference,restore} from '../portrait/retouch/history.js'
 import {calibrate} from '../portrait/retouch/calibration.js'
-import {angles} from '../portrait/retouch/shape.js'
+import {fitDepth} from '../portrait/retouch/depth-fit.js'
 
 const menu={depth:'深度',form:'五官',sculpt:'雕刻',paint:'贴图',lens:'相机',history:'记录'}
 const modes={sculpt:'雕刻',paint:'修色'}
@@ -45,6 +45,7 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
   let mode='depth',chosen=forms[0],plane=false,newPoint=true
   let rows=[],refresh=()=>{},index=-1,marking=false,pending=null,matches=[],scopes={}
   const actions={}
+  const depthViews=new Map()
   for(const [id,label] of Object.entries(menu)){
     const tab=button(label,()=>switchTab(id))
     tab.id='tab-'+id
@@ -52,6 +53,7 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
     tabs.append(tab)
   }
   function reset(){
+    depthViews.clear()
     mode='depth';chosen=forms[0];matches=[];pending=null;marking=plane=false
     newPoint=true;index=-1;scopes=structuredClone(defaults)
     build()
@@ -187,8 +189,8 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
     if(skin){
       heading(tools,'多视角贴图融合')
       note(tools,'调高参考图权重，将可见皮肤投射到同一套 UV。自动避开眼唇和遮挡。建议从 10% 开始。')
-      angles.forEach((angle,i)=>{
-        row(tools,'blend-'+i,angle,0,100,'%',()=>get().state.blend[i],
+      get().head.views.forEach((_,i)=>{
+        row(tools,'blend-'+i,'0'+(i+1)+' '+get().head.viewLabel(get().state,i),0,100,'%',()=>get().state.blend[i],
           (n,done)=>edit(d=>{d.blend[i]=n},done,'滑块'),
           ()=>!get().head.tex||!get().photos.has(i)&&!get().state.blend[i])
       })
@@ -235,9 +237,33 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
       }catch(error){message(error.message,true)}
     },'accent')
     solve.id='fit-camera'
-    const clear=button('清除',()=>{pending=null;matches=[];redraw()})
+    const clear=button('清除',()=>{depthViews.delete(get().index);pending=null;matches=[];redraw()})
     bar.append(pair,solve,clear)
     tools.append(title,bar,label)
+    const group=element('div','mini-actions'),info=element('p','tool-note')
+    const spec=()=>({model:get().head.model,views:[...depthViews.values()]})
+    const keep=button('收录此机位',()=>{
+      const {index:i,state}=get()
+      depthViews.set(i,{view:i+1,pose:state.pose,strength:state.strength,points:structuredClone(matches)})
+      pending=null;marking=false;redraw()
+    })
+    keep.id='keep-depth'
+    const fit=button('联合拟合深度',()=>task('正在联合拟合深度…',()=>{
+      const {head,state}=get()
+      const result=fitDepth(head,state,spec())
+      const report='多视角深度 · 1200px 均方根误差 '+result.metrics.views.map(v=>
+        '0'+v.view+' '+v.beforePx.toFixed(1)+' → '+v.afterPx.toFixed(1)).join('，')
+      edit(d=>{d.values=result.state.values},true,'联合深度',report)
+      marking=false;pending=null;redraw();message(report)
+    }),'accent')
+    fit.id='fit-depth'
+    const exportAll=button('导出联合点',()=>download(spec(),'depth-pairs'))
+    if(get().head.calibrated){
+      heading(tools,'多视角深度')
+      group.append(keep,fit,exportAll)
+      tools.append(group,info)
+      note(tools,'先校准机位并选好表情。每个侧面标记至少 4 个分散、无遮挡的稳定点，避开嘴唇和眼皮。收录夹角超过 15° 的两个以上机位，再锁定正面拟合。标记仅本次打开有效。')
+    }
     for(const f of optics){
       row(tools,'cam-'+f.id,f.label,-f.max,f.max,f.unit,()=>{
         const {state,index}=get()
@@ -249,12 +275,17 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
     tools.append(back,save)
     note(tools,'标记至少 4 对分散的点，建议眼角、鼻尖、嘴角和下巴。求解时固定距离。相机调整只影响观察与投射，不改变脸型。')
     refresh=()=>{
-      const {index:i}=get()
-      title.textContent=i<0?'请先选择底部机位':'0'+(i+1)+'　'+angles[i]+' · 机位校准'
+      const {index:i,state}=get()
+      title.textContent=i<0?'请先选择底部机位':'0'+(i+1)+'　'+get().head.viewLabel(state,i)+' · 机位校准'
       pair.disabled=i<0||!get().photos.has(i)
       solve.disabled=i<0||matches.length<4
       save.disabled=i<0||!matches.length
       back.disabled=i<0
+      keep.disabled=i<1||!get().photos.has(i)||matches.length<4
+      fit.disabled=depthViews.size<2||!state.lock
+      exportAll.disabled=!depthViews.size
+      info.textContent=depthViews.size?'已收录 '+[...depthViews.values()].map(v=>
+        '0'+v.view+'（'+v.points.length+' 对，表情 '+v.pose+'）').join('、'):'尚未收录辅助机位。'
       label.textContent=matches.length+' 对标记　'+(marking?(pending==null?'先点击右侧模型':'再点击左侧参考图'):'可直接用滑块校准')
       active(pair,marking)
     }
@@ -380,6 +411,8 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
     const r=$('#reference').getBoundingClientRect()
     const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height
     if(x<0||x>1||y<0||y>1)return
+    depthViews.delete(get().index)
+    matches=matches.filter(p=>p.vertex!==pending)
     matches.push({vertex:pending,x,y});pending=null;redraw()
   }
   function pointer(e,pin,which){
@@ -458,8 +491,12 @@ export function mountTools({$,get,edit,end,message,redraw,display,dragging,downl
     return true
   }
   function angleChanged(){
-    matches=[];pending=null;marking=false
+    matches=structuredClone(depthViews.get(get().index)?.points??[]);pending=null;marking=false
     if(mode==='lens')redraw()
   }
-  return {reset,render,pointer,draw,angleChanged,switchTab}
+  function photosChanged(updates){
+    for(const i of updates.keys())depthViews.delete(i)
+    if(updates.has(get().index))angleChanged()
+  }
+  return {reset,render,pointer,draw,angleChanged,photosChanged,switchTab}
 }

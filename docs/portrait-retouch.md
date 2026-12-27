@@ -77,10 +77,29 @@ node scripts/portrait-retouch.mjs "/path/to/project.zip" \
 | form 眼部 | eyeSpacing、eyeSize、upperLid、lowerLid、innerX、innerY、outerX、outerY、irisSize、gazeX、gazeY |
 | form 口唇 | upperLip、lowerLip、cupid、smile |
 | cameras.0 至 cameras.7 | yaw、pitch、roll、pan、lift、zoom、dolly |
-| blend.0 至 blend.7 | 对应正面、左 15°、左 50°、左 60°、右 15°、右 30°、右 40°、右 60°，0～100% |
+| blend.0 至 blend.7 | 按机位 01～08 顺序，0～100%。标定工程按实际相机方位显示角度 |
 | pose、strength | 0 表示基础表情，正整数按模型形态键顺序。强度 0～1 |
 
 `--sculpt` 和 `--paint` 各接受一个 JSON 对象，字段参照界面导出的已有点。顶点编号由具体模型决定。修改已有点可以用 `--set sculpt.0.radius=14`。相机页导出的对应点 JSON 可通过 `--calibrate "/path/to/pairs.json"` 复算。view 使用 1～8，points 中每项含 vertex、x、y，坐标相对照片左上角归一至 0～1。
+
+## 联合深度
+
+打开标定工程，在「相机」页选 02～08 的一个辅助机位。先校准机位，选好这张照片对应的表情和强度。选择「标记对应点」，每对先点模型再点照片，至少标出四个分散的可见点。尽量选稳定的面部区域，避开头发遮挡、嘴唇和活动眼睑。「收录此机位」保存这一组点及表情。新增标记后需要重新收录，清除标记或替换照片会取消对应的收录。
+
+再收录一个方向相差超过 15° 的机位，其中至少一个相对首图偏转超过 15°。锁定正面，点「联合拟合深度」。求解固定相机和每张照片的表情，共享同一套几何调整，支持撤销。点集只在当前会话保留，可用「导出联合点」保存，以便命令行复算。复算时以拟合前的工程为输入，避免重复叠加。
+
+```bash
+node scripts/portrait-retouch.mjs /private/base.zip \
+  --fit-depth /private/depth-pairs.json --metrics /private/metrics.json \
+  --author AI --note "锁定正面，联合调整侧面深度" \
+  --params /private/params.json --out /private/depth.zip --report /private/edits.json
+```
+
+点集根对象中 `model` 是本头模的指纹。`views` 按机位各含一项，`view` 为 2～8，`pose` 默认为 0，`strength` 默认为 1，`holdout` 默认为 false。设为 true 后该机位只作测量。`points` 每项含 GLB 皮肤顶点号 `vertex`、左上角起算的归一化坐标 `x`、`y` 和可选权重 `weight`（大于 0 且不超过 1）。可选根字段 `brushes` 最多含 12 个宽笔刷中心，每项为 `vertex` 和毫米半径 `radius`（10～50）。仅拟合深度分量。
+
+每个机位过滤背面、遮挡、越界、接缝重复点和初始误差超过 50 像素的点，至少保留 4 个。固定有效点比较前后，按 1200 像素基准报告每台相机内加权均方根距离及稳健损失。机位等权。本轮只接受稳健损失下降、单点位移小于 4 毫米、首图基础网格投影移动小于 0.1 像素的解。形态键姿态和光照下的外观还需另看。相机求解和手工调整请分步保存。
+
+原始 Front V3 网格可由相邻 HumanReconstruct 仓库的 `tools/front_v3/front.sh multiview` 自动提点。其内部用 `--depth-source NEW_DIR` 写出临时的顶点、拓扑、表情清单和辅助参考图，专用于私有目录。另可用 `front.sh skin-study` 独立重建三张皮肤贴图，保留几何与精修历史。该工具在 `skin.json` 单独记录换肤，不向几何历史塞入虚拟滑杆调整。操作方法见对应工具目录的 README。
 
 ## 支持范围
 
