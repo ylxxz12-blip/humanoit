@@ -123,6 +123,10 @@ export function bindDialogs(ctx){
     ['New project','FilePlus2',()=>ctx.files.fresh()],
     ['Open project','FolderOpen',()=>ctx.files.show(),'⌘O'],
     ['Import file','FileUp',()=>ctx.importAny()],
+    ['面部精修 · GLB','SlidersHorizontal',async()=>{
+      const {openRetouch}=await import('./portrait-retouch.js')
+      openRetouch()
+    }],
     ...(['localhost','127.0.0.1'].includes(location.hostname)?[
       ['照片建模 · GNM','ScanFace',async()=>{
         const {portraitDialog}=await import('./portrait-dialog.js')

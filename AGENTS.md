@@ -1,5 +1,7 @@
 # Working on Humanoit
 
+For portrait reconstruction or face retouching, start with the [cross-session workflow](docs/portrait-workflow.md) and [shared editor parameters](docs/portrait-retouch.md). Resume existing projects and their edit history. Compare white geometry first, protect the approved front, keep one mesh and texture set across views, and separate camera calibration from expression. Use the common editor/CLI kernel and record each AI edit with its author and purpose.
+
 For the GNM portrait workflow, **3D facial structure and likeness are the highest priority**. Follow the [white model review](docs/portrait-gnm.md) before polishing skin, makeup, hair or lighting. Revisit geometry when likeness is off, even if 2D landmark errors are low.
 
 For character likeness, fitting and visual review, start with [Humanoit fitting](skills/humanoit-fitting/SKILL.md). Follow the relevant guide for [body](skills/humanoit-body/SKILL.md), [face](skills/humanoit-face/SKILL.md), [hair](skills/humanoit-hair/SKILL.md), [smoothing](skills/humanoit-smoothing/SKILL.md), [hands](skills/humanoit-hands/SKILL.md), [feet](skills/humanoit-feet/SKILL.md), [stylization](skills/humanoit-stylization/SKILL.md), [anime](skills/humanoit-anime/SKILL.md) or [Tripo and scans](skills/humanoit-tripo/SKILL.md). Keep study files private.

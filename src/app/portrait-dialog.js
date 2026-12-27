@@ -66,7 +66,7 @@ export function portraitDialog(ctx,modal){
   const file=attr(h('input'),{type:'file',accept:'image/jpeg,image/png','aria-label':'正面照'})
   const frame=attr(h('iframe'),{title:'HumanReconstruct 精修',referrerpolicy:'no-referrer'})
   const tools=div('portrait-actions'),actions=div('portrait-actions'),workspace=div('portrait-workspace')
-  let path,busy=false,dispose,photoURL,closeSalon,closeTransfer
+  let path,busy=false,dispose,photoURL,closeSalon,closeTransfer,closeRetouch
   let target=portraitStages.at(-1)
   const refine=button('一键精修至 V'+target.stage,()=>task(stages),'ScanFace','primary')
   const picker=select('精修目标版本',portraitStages.toReversed().map(({stage,key,skin})=>
@@ -84,6 +84,12 @@ export function portraitDialog(ctx,modal){
       busy=tools.inert=actions.inert=workspace.inert=false
       dialog.removeAttribute('aria-busy')
     }
+  }
+  async function retouch(url,name){
+    const {openRetouch}=await import('./portrait-retouch.js')
+    if(!dialog.open)return
+    closeRetouch?.()
+    closeRetouch=openRetouch(dialog,url?{url,name,photo:file.files[0]}:null)
   }
   async function launchSalon(url){
     const {openSalon}=await import('./portrait-salon.js')
@@ -209,6 +215,7 @@ export function portraitDialog(ctx,modal){
       const option=button(label,()=>dispose.view(mode))
       cameras.append(option)
     }
+    actions.insertBefore(button('面部精修',()=>retouch(base+current+'.glb',prefix+'-'+current),'SlidersHorizontal','primary'),links)
     actions.insertBefore(cameras,links)
     if(skin)actions.insertBefore(switcher,cameras)
     status.textContent=prefix+' 白模。先检查轮廓、五官和面部体积。'+note
@@ -238,7 +245,7 @@ export function portraitDialog(ctx,modal){
       hair.textContent=visible?'隐藏发型':'显示发型'
       status.textContent='发型库支持拖动旋转和滚轮缩放。下载会保留当前设置，角色拟合只使用头部几何。'
     }),'ScanFace','primary')
-    actions.prepend(hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
+    actions.prepend(button('面部精修',()=>retouch(url,'portrait'),'SlidersHorizontal','primary'),hair,button('动态梳理室',()=>launchSalon(url),'Brush','primary'))
     status.textContent='常规贴图预览。'+metrics.held_out+' 个留出点平均误差 '+metrics.held_out_before_px.toFixed(2)+' → '+metrics.held_out_after_px.toFixed(2)+' px。角色拟合仅使用几何，照片材质和眼球保存在带贴图 GLB 中。'
   }
   const local=attr(h('input'),{type:'file',accept:'.glb',hidden:'','aria-label':'本地人像 GLB'})
@@ -288,10 +295,13 @@ export function portraitDialog(ctx,modal){
   dialog.addEventListener('close',()=>{
     closeSalon?.()
     closeTransfer?.()
+    closeRetouch?.()
     dispose?.()
     if(photoURL)URL.revokeObjectURL(photoURL)
     window.removeEventListener('message',marks)
     discard()
   },{once:true})
-  main.append(status,file,info('照片仅在运行编辑器的主机处理。关闭窗口后清理任务，最长保留一小时。首次运行需下载约 2 GB 模型。'),run,toVam,info('照片转 VaM 会自动完成 GNM 建模和 V18 精修。G2F 女性基模从当前浏览器本地读取。'),transfer(),openLocal,local,button('动态梳理室 · 导入 GLB 和 DATA',()=>launchSalon(),'Brush','secondary'))
+  main.append(status,file,info('照片仅在运行编辑器的主机处理。关闭窗口后清理任务，最长保留一小时。首次运行需下载约 2 GB 模型。'),run,toVam,info('照片转 VaM 会自动完成 GNM 建模和 V18 精修。G2F 女性基模从当前浏览器本地读取。'),transfer(),openLocal,local,
+    button('面部精修 · 打开 GLB 或工程',()=>retouch(),'SlidersHorizontal','secondary'),
+    button('动态梳理室 · 导入 GLB 和 DATA',()=>launchSalon(),'Brush','secondary'))
 }

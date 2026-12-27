@@ -11,8 +11,10 @@ function triangle(color,texture=false,expressions=false,local=false){
   const positions=new Float32Array([-.05,-.04,0,.05,-.04,0,0,.07,.10])
   let bytes=Buffer.concat([Buffer.from(positions.buffer),Buffer.from([0,0,1,0,2,0,0,0])])
   const doc={
-    asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name:'Skin'}],
-    meshes:[{primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],
+    asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1,2]}],
+    // The two lower vertices are on the z=0 cheek plane of this synthetic head.
+    nodes:[{mesh:0,name:'Skin'},{name:'Eye.L',translation:[.031,0,0]},{name:'Eye.R',translation:[-.031,0,0]}],
+    meshes:[{name:'Skin',primitives:[{attributes:{POSITION:0},indices:1,material:0}]}],
     materials:[{pbrMetallicRoughness:{baseColorFactor:color}}],
     buffers:[{byteLength:bytes.length}],bufferViews:[{buffer:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],
     accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[-.05,-.04,0],max:[.05,.07,.10]},
@@ -212,6 +214,21 @@ try{
   assert(requests.some(url=>url.endsWith('/refine-v18/skin.glb')))
   assert.equal(await dialog.locator('button[aria-pressed=true]').innerText(),'肤色')
   assert.equal(await text('精修报告').getAttribute('download'),'V18-report.json')
+  // The active stage can be sent straight to the non-destructive editor.
+  const panel=dialog.locator('.portrait-retouch')
+  await text('面部精修').click()
+  await panel.locator('#model canvas').waitFor({timeout:15000})
+  assert.equal(await panel.locator('#white').getAttribute('aria-pressed'),'true')
+  assert.equal(await panel.locator('#name').textContent(),'V18-skin')
+  assert.equal(await panel.locator('#reference').isVisible(),true)
+  assert.equal(await panel.locator('#angles button').count(),8)
+  const slider=panel.locator('#v-cheek')
+  await slider.press('ArrowRight')
+  assert.equal(await slider.inputValue(),'0.01')
+  await slider.press('Control+z')
+  assert.equal(await slider.inputValue(),'0')
+  await panel.locator('#close').click()
+  await panel.waitFor({state:'detached'})
   const choose=dialog.getByLabel('精修目标版本')
   assert.equal(await choose.locator('option').count(),11)
   await choose.selectOption('refine-v8')
@@ -279,7 +296,7 @@ try{
     console.log('Offline GLB, lighting, authored expression and model replacement passed')
   }
   assert.deepEqual(errors,[])
-  console.log('Portrait stage selection, white-first preview, cameras, skin swap, classic workflow and cleanup passed')
+  console.log('Portrait stage selection, white-first preview, cameras, skin swap, retouch handoff, classic workflow and cleanup passed')
 }finally{
   await browser?.close()
   server.close()
