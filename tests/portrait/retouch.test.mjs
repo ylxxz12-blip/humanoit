@@ -280,6 +280,28 @@ test('shared atlas receives occlusion-aware photos and local color, survives GLB
   assert.deepEqual(reset.json.images,j.images)
   assert.deepEqual(reset.bin.slice(0,bytes.length),bytes)
   assert.throws(()=>readPNG(new Uint8Array(60)))
+
+  // Simulate a regional bake after painting. Leave both previous images
+  // in place and append the new albedo, followed by another data view.
+  const doc=out.json,extra=linearPng(new Uint8Array(16*16*3).fill(94),16,16,3)
+  const at=out.bin.length,bin=new Uint8Array(at+extra.length+4)
+  bin.set(out.bin);bin.set(extra,at);bin.set([7,8,9,10],at+extra.length)
+  doc.buffers[0].byteLength=bin.length
+  doc.images.push({mimeType:'image/png',bufferView:doc.bufferViews.length})
+  doc.bufferViews.push({buffer:0,byteOffset:at,byteLength:extra.length},
+    {buffer:0,byteOffset:at+extra.length,byteLength:4})
+  doc.textures[0].source=1
+  doc.materials[0].extras={portraitOptics:'lip-scatter-cheek-specular-v1'}
+  const regional=await openHead(writeGlb(doc,bin),photos)
+  assert.deepEqual(regional.state.paint,[])
+  assert.ok(regional.state.blend.every(x=>x===0))
+  assert.equal(regional.state.history.at(-1).author,'Front V3')
+  const edited=regional.bake({...regional.state,paint:s.paint})
+  const after=await openHead(edited,photos)
+  assert.deepEqual(after.state.paint,s.paint)
+  assert.deepEqual(after.bake(after.state),edited)
+  assert.deepEqual(chunks(edited).bin.slice(0,bin.length),bin)
+  assert.deepEqual(after.tex.get().pixels,readPNG(extra).pixels)
 })
 
 test('neutral transfer bindings follow the resting triangle and iris edits exactly once',async()=>{

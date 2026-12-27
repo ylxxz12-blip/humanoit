@@ -26,7 +26,7 @@ import {accents} from '../portrait/accents.js'
 import {creatorEyesOn,editedPair,eyeLimits,eyeSide} from '../portrait/creator-eyes.js'
 import {eyeFields,eyeLook,paintEye} from '../portrait/eye-settings.js'
 import {skinGroups} from '../skin/parameters.js'
-import {faceMapControls} from '../skin/face-map-controls.js'
+import {faceMapControls,hasRegions} from '../skin/face-map-controls.js'
 import {isRigged} from '../rig/modes.js'
 import {CommandError} from './errors.js'
 
@@ -273,7 +273,7 @@ export function controlCatalog(ctx,changes=[]){
   if(b.head){
     const h=s.head
     lashControls(add,s,changes,fidelity)
-    if(['BaseColor','Normal','Roughness'].some(k=>s.attachments?.['mapFace'+k]))fields('appearance','Face maps',[
+    if(hasRegions(s.attachments)||['BaseColor','Normal','Roughness'].some(k=>s.attachments?.['mapFace'+k]))fields('appearance','Face maps',[
       {id:'mapFaceStrength',label:'Face map strength',min:0,max:100,unit:'%',step:1,default:100},
       ...faceMapControls(s.attachments)
     ],s.look)

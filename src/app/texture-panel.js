@@ -1,6 +1,6 @@
 import {channels,tiles,textureSlots,bitmap} from '../studio/overrides.js'
 import {chestKeys,fabricKeys} from '../skin/texture-layers.js'
-import {faceMapControls} from '../skin/face-map-controls.js'
+import {faceMapControls,hasRegions,regionalSlots} from '../skin/face-map-controls.js'
 import {saveAsset} from './storage.js'
 import {materialNav,materialPanel} from './material-panel.js'
 import {inheritSource} from '../studio/material-slots.js'
@@ -15,7 +15,8 @@ async function changeMap(ctx,slot,clear=false){
   return ctx.task('Preparing texture…',async()=>{
     const state=ctx.snapshot()
     if(clear){
-      for(const key of slot?[slot]:textureSlots)delete state.attachments[key]
+      const keys=!slot?textureSlots:regionalSlots.includes(slot)?regionalSlots:[slot]
+      for(const key of keys)delete state.attachments[key]
       if(!textureSlots.some(id=>state.attachments[id]))state.look.textureOverrides=false
     }else{
       const raw=new Uint8Array(await file.arrayBuffer())
@@ -64,6 +65,9 @@ export function texturePanel(ctx){
     const rows=channels.map(k=>field(ctx,tile,k))
     rows.push(component(ctx,{id,label:'Strength',min:0,max:100,unit:'%',default:100,step:1},s=>s.look))
     if(tile==='Face'&&ctx.body.head){
+      if(hasRegions(ctx.s.attachments))rows.push(
+        info('Regional skin uses two linked maps. Set a weight to zero to use the underlying skin response.'),
+        button('Remove regional skin',()=>changeMap(ctx,regionalSlots[0],true),'Trash2','link'))
       for(const control of faceMapControls(ctx.s.attachments))rows.push(component(ctx,control,s=>s.look))
     }
     box.append(section(ctx,tile+' · '+(1001+i),rows,true))

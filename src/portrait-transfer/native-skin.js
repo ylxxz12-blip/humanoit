@@ -2,6 +2,7 @@ import {lidPigment} from './native-lids.js'
 import {bakeSurface} from './bake.js'
 import {decode,tint} from './image.js'
 import {sample} from './texel.js'
+import {opticalProjector} from './native-optics.js'
 import {normalProjector} from './native-normal.js'
 
 const image=({bytes,mime})=>decode(new Blob([bytes],{type:mime}))
@@ -17,6 +18,7 @@ export async function nativeSkin({source,target,skin,size=2048,directX=false},pr
   const color=await image(source.texture)
   tint(color,source.texture.factor)
   const rough=source.roughness&&await image(source.roughness)
+  const regional=source.optics&&opticalProjector(source.optics,size)
   const normal=source.normal&&normalProjector(source,target,await image(source.normal),size,directX)
   if(!/^#[0-9a-f]{6}$/i.test(skin))throw Error('请先选择角色的身体肤色。')
   const rgb=skin.match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16))
@@ -36,13 +38,19 @@ export async function nativeSkin({source,target,skin,size=2048,directX=false},pr
       sample(rough,u,v,scratch,0)
       data[k+3]=(1-weight)*scratch[1]*source.roughness.factor+weight*140
     }
+    regional?.project(k,u,v,1-weight,rough?scratch[0]:255)
   }
   const neck=Uint8ClampedArray.of(...rgb,rough?140:255)
   const collar={start,fill:(data,k)=>data.set(neck,k)}
   const pigment=target.lids&&lidPigment(target,source.landmarks)
   const chart={coords:target.coords,count:target.index.length/3,pack,collar,pigment,normal:normal?.data}
+  if(regional)chart.extraMaps=[regional.optics,regional.response]
   const {data,stats}=bakeSurface(source,target,color,size,progress,chart)
   const maps={}
+  if(regional){
+    maps.mapFaceOptics=await png(regional.optics,size)
+    maps.mapFaceResponse=await png(regional.response,size)
+  }
   if(normal)maps.mapFaceNormal=await png(normal.data,size)
   if(rough){
     const gray=new Uint8ClampedArray(data.length)

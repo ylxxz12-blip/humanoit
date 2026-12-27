@@ -33,7 +33,7 @@ export function faceUV({index,uv,materials},groups=faceGroups){
 
 // Grow colours into empty borders before JPEG encoding and mip filtering.
 // Preserve the measured interior mask separately from the filled pixels.
-function pad(data,size,coverage,radius,detail){
+function pad(data,size,coverage,radius,details){
   const queue=new Uint32Array(coverage.length)
   let head=0,tail=0
   for(let k=0;k<coverage.length;k++){
@@ -45,7 +45,7 @@ function pad(data,size,coverage,radius,detail){
     coverage[q]=3
     const a=k*4,b=q*4
     data[b]=data[a];data[b+1]=data[a+1];data[b+2]=data[a+2];data[b+3]=data[a+3]
-    if(detail){
+    for(const detail of details){
       detail[b]=detail[a];detail[b+1]=detail[a+1];detail[b+2]=detail[a+2]
     }
     queue[tail++]=q
@@ -170,7 +170,7 @@ export function bakeSurface(source,target,image,size,progress,chart,distance){
   if(total<size*size*.01||overlap>total*.01)throw Error(region+' UV 覆盖不足或重叠，请核对 UV 文件。')
   if(!valid||valid<(total-bodyFallback)*.995)throw Error('超过 0.5% 的'+region+'像素未找到对应皮肤，请检查定位和脸型。')
   pigment?.finish(data)
-  pad(data,size,coverage,distance?Math.max(1,size/1024):Math.max(4,size/128),chart.normal)
+  pad(data,size,coverage,distance?Math.max(1,size/1024):Math.max(4,size/128),[chart.normal,...(chart.extraMaps??[])].filter(Boolean))
   for(let k=0;k<coverage.length;k++){
     if(coverage[k]===1)throw Error(region+'贴图有无法填补的空洞，请检查定位。')
     if(!distance&&coverage[k]===0){

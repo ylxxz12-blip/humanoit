@@ -1,16 +1,19 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {crc32,deflateSync} from 'node:zlib'
+import {opticalProjector} from '../../src/portrait-transfer/native-optics.js'
+import {readPNG} from '../../src/platform/read-png.js'
 import {linearPng} from '../../src/platform/linear-png.js'
 import {readHead,attachSkin,readNeutralHead} from '../../src/portrait-transfer/source.js'
 
 const png=linearPng(Uint8Array.of(255,0,0,0,0,255),2,1,3)
 const values=[0,0,1,0,1,1,0,1,.5,.25]
-function example(change=()=>{}){
-  const data=new Uint8Array(Math.ceil((112+png.length)/4)*4)
+function example(change=()=>{},image=png){
+  const data=new Uint8Array(Math.ceil((112+image.length)/4)*4)
   new Float32Array(data.buffer,0,15).set([0,0,0,1,0,0,1,1,0,0,1,0,0,0,0])
   new Uint16Array(data.buffer,60,6).set([0,1,2,4,2,3])
   new Float32Array(data.buffer,72,10).set(values)
-  data.set(png,112)
+  data.set(image,112)
   const material={baseColorTexture:{index:1,texCoord:1},baseColorFactor:[.5,1,.75,1]}
   const primitive={attributes:{POSITION:0,TEXCOORD_1:2},indices:1,material:1}
   const doc={
@@ -22,7 +25,7 @@ function example(change=()=>{}){
       {componentType:5123,count:6,type:'SCALAR',bufferView:1},
       {componentType:5126,count:5,type:'VEC2',bufferView:2}],
     buffers:[{byteLength:data.length}],
-    bufferViews:[[0,60],[60,12],[72,40],[112,png.length]].map(([byteOffset,byteLength])=>({buffer:0,byteOffset,byteLength}))
+    bufferViews:[[0,60],[60,12],[72,40],[112,image.length]].map(([byteOffset,byteLength])=>({buffer:0,byteOffset,byteLength}))
   }
   change({doc,primitive,material,data})
   const raw=JSON.stringify(doc),json=raw.padEnd(Math.ceil(raw.length/4)*4)
@@ -142,4 +145,64 @@ test('editable transfer reads embedded normal scale and checks the same UV contr
   assert.throws(()=>readNeutralHead(load({...info,texCoord:0})),/UV/)
   assert.throws(()=>readNeutralHead(load({...info,extensions:{KHR_texture_transform:{}}})),/UV/)
   assert.throws(()=>readNeutralHead(load({...info,index:0})),/内嵌/)
+})
+
+// Two synthetic pixels. Specular zero must not blacken the first pixel.
+function opticalPNG(){
+  function chunk(name,data){
+    const bytes=Buffer.alloc(12+data.length)
+    bytes.writeUInt32BE(data.length)
+    bytes.write(name,4)
+    bytes.set(data,8)
+    bytes.writeUInt32BE(crc32(bytes.subarray(4,-4)),8+data.length)
+    return bytes
+  }
+  return Buffer.concat([png.subarray(0,8),
+    chunk('IHDR',[0,0,0,2,0,0,0,1,8,6,0,0,0]),
+    chunk('IDAT',deflateSync(Uint8Array.of(0,100,20,80,0,200,60,40,200))),
+    chunk('IEND',[])])
+}
+
+test('native optical transfer keeps data alpha, interpolates before gains and fades at the collar',()=>{
+  const image=opticalPNG()
+  assert.throws(()=>readPNG(image),/不透明/)
+  assert.throws(()=>readPNG(png,{rgba:true}),/RGBA/)
+  const {project,optics,response}=opticalProjector({bytes:image,lip:.5,scatter:1.25,cheek:.5,shine:.6,fold:.5},2)
+  project(0,0,.5,1,255)
+  project(4,.5,.5,.2,155)
+  assert.deepEqual([...optics.slice(0,8)],[50,25,40,255,75,50,30,255])
+  assert.deepEqual([...response.slice(0,8)],[0,255,255,255,60,205,51,255])
+})
+
+test('regional transfer requires an explicit portrait convention, shared UV, shared image and valid gains',()=>{
+  function load(change=()=>{},image=opticalPNG()){
+    return example(({doc,material})=>{
+      doc.scenes=[{extras:{portraitFit:{version:1,landmarksM:Array(68).fill([0,0,0])}}}]
+      const tex={index:1,texCoord:1},skin=doc.materials[1]
+      const coat={clearcoatTexture:{...tex},clearcoatFactor:.7}
+      const spec={specularTexture:{...tex},specularFactor:.8}
+      skin.extensions={KHR_materials_clearcoat:coat,KHR_materials_specular:spec}
+      skin.extras={portraitOptics:'lip-scatter-cheek-specular-v1',regionCoefficients:{scatter:1.1,cheek:.52}}
+      skin.occlusionTexture={...tex,strength:.4}
+      material.metallicRoughnessTexture=tex
+      change({skin,coat,spec})
+    },image)
+  }
+  const {bytes,mime,...gains}=readNeutralHead(load()).optics
+  assert.equal(mime,'image/png')
+  assert.deepEqual(bytes,new Uint8Array(opticalPNG()))
+  assert.deepEqual(gains,{lip:.7,scatter:1.1,cheek:.52,shine:.8,fold:.4})
+  assert.equal(readHead(load()).optics,undefined)
+  assert.equal(readNeutralHead(load(({skin})=>delete skin.extras)).optics,undefined)
+  assert.equal(readNeutralHead(load(({skin})=>delete skin.extras.regionCoefficients)).optics.scatter,1)
+  assert.equal(readNeutralHead(load(({skin})=>delete skin.occlusionTexture)).optics.fold,0)
+  for(const change of [
+    ({spec})=>spec.specularTexture.index=0,
+    ({coat})=>coat.clearcoatTexture.texCoord=0,
+    ({spec})=>spec.specularTexture.extensions={KHR_texture_transform:{}},
+    ({coat})=>coat.clearcoatFactor=-1,
+    ({skin})=>skin.extras.regionCoefficients.cheek=2.1,
+    ({skin})=>delete skin.extensions.KHR_materials_specular
+  ])assert.throws(()=>readNeutralHead(load(change)),/分区皮肤/)
+  assert.throws(()=>readNeutralHead(load(undefined,png)),/RGBA/)
 })

@@ -174,7 +174,26 @@ function readSurface(buffer,report,neutral) {
       Number.isFinite(factor)&&factor>=0&&factor<=1)
     result.roughness={...embedded(packed),factor}
   }
-  const normal=doc.materials[part.material].normalTexture
+  const skin=doc.materials[part.material]
+  if(neutral&&skin.extras?.portraitOptics==='lip-scatter-cheek-specular-v1'){
+    const coat=skin.extensions?.KHR_materials_clearcoat
+    const spec=skin.extensions?.KHR_materials_specular
+    const a=coat?.clearcoatTexture,b=spec?.specularTexture
+    const aligned=t=>Number.isInteger(t?.index)&&(t.texCoord??0)===coord&&!t.extensions?.KHR_texture_transform
+    if(!aligned(a)||!aligned(b)||a.index!==b.index)
+      throw Error('分区皮肤需要共用原色 UV 和同一张光学贴图。')
+    const gains=skin.extras.regionCoefficients??{scatter:1,cheek:1}
+    const lip=coat.clearcoatFactor??0,shine=spec.specularFactor??1
+    const ao=skin.occlusionTexture
+    const fold=aligned(ao)&&ao.index===packed?.index?(ao.strength??1):0
+    const within=(x,max)=>Number.isFinite(x)&&x>=0&&x<=max
+    if(![lip,shine,fold].every(x=>within(x,1))||![gains.scatter,gains.cheek].every(x=>within(x,2)))
+      throw Error('分区皮肤的反射或散射系数无效。')
+    const image=embedded(a)
+    if(image.mime!=='image/png'||image.bytes[25]!==6)throw Error('分区皮肤需要 RGBA PNG 光学贴图。')
+    result.optics={...image,lip,scatter:gains.scatter,cheek:gains.cheek,shine,fold}
+  }
+  const normal=skin.normalTexture
   if(neutral&&normal){
     const scale=normal.scale??1
     if((normal.texCoord??0)!==coord||normal.extensions?.KHR_texture_transform||!Number.isFinite(scale))

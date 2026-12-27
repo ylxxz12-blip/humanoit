@@ -2,6 +2,7 @@ import {commitConform} from '../conform/apply.js'
 import {customFaceCurves,customKeypoints,fitCustom,releaseCustomFit} from '../conform/custom/index.js'
 import {applyIrises,guardPortrait,nativeChart,portraitPins} from '../portrait-transfer/native.js'
 import {fitExpression,previewMotion} from '../portrait-transfer/native-expression.js'
+import {regionalSlots,validateRegions} from '../skin/face-map-controls.js'
 import {saveAsset} from './storage.js'
 
 function bake(data,signal,progress){
@@ -42,6 +43,9 @@ export async function portraitMaterials(body,fit,source,skin,signal,progress,dir
 export function applyPortrait(state,materials,source,fit){
   applyIrises(state.look,source.irises,fit.scale)
   if(materials.attachments){
+    validateRegions(materials.attachments)
+    // A classic portrait must not inherit another face's optical regions.
+    for(const slot of regionalSlots)delete state.attachments[slot]
     Object.assign(state.attachments,materials.attachments)
     Object.assign(state.look,{textureOverrides:true,shade:'studio',mapFaceStrength:90,mapFaceDetail:75})
   }

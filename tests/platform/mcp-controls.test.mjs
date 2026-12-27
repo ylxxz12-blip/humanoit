@@ -444,3 +444,19 @@ test('normal and roughness weights are available only for installed maps and lea
   assert.equal(ctx.s.look.mapFaceRoughnessWeight,25)
   assert.equal(ctx.s.look.mapFaceStrength,82)
 })
+
+test('regional optics publish five independent weights only for a complete face pair',()=>{
+  const {ctx,call}=editor()
+  const ids=['Lip','Scatter','Cheek','Specular','Fold'].map(k=>'appearance.mapFace'+k+'Weight')
+  ctx.s.attachments={mapFaceOptics:{id:'a'},mapFaceBaseColor:{id:'b'}}
+  assert.throws(()=>call('list_controls',{ids}))
+  ctx.s.attachments.mapFaceResponse={id:'c'}
+  ctx.s.look.mapFaceStrength=90
+  const values=()=>call('list_controls',{ids}).controls.map(x=>x.value)
+  assert.deepEqual(values(),ids.map(()=>100))
+  call('set_controls',{changes:ids.map((id,i)=>({id,value:10*i}))})
+  assert.deepEqual(values(),[0,10,20,30,40])
+  assert.equal(ctx.s.look.mapFaceStrength,90)
+  assert.throws(()=>call('set_controls',{changes:[{id:ids[2],value:101}]}))
+  assert.equal(ctx.undo.length,1)
+})

@@ -40,6 +40,7 @@ import {gluteSettings} from '../epic/glutes.js'
 import {breastSettings} from '../epic/breasts.js'
 import {referenceSlots,validateReference} from './reference-data.js'
 import {checkedMaterialSet,materialFiles} from '../studio/material-slots.js'
+import {validateRegions,regionalControls} from '../skin/face-map-controls.js'
 import {textureSlots,legacyTextureSlots} from '../studio/overrides.js'
 import {verifiedQuality} from '../studio/quality.js'
 import {normalizeCloseLights} from '../studio/close-light.js'
@@ -308,7 +309,7 @@ export function normalizeProject(input,library){
     if(engine==='epic'&&Object.keys(detail).length)s.look.handDetail=detail
     else delete s.look.handDetail
   }
-  for(const key of ['mapFaceStrength','mapFaceDetail','mapBodyStrength','mapFaceNormalWeight','mapFaceRoughnessWeight']){
+  for(const key of ['mapFaceStrength','mapFaceDetail','mapBodyStrength','mapFaceNormalWeight','mapFaceRoughnessWeight',...regionalControls.map(x=>x.id)]){
     if(key in s.look)s.look[key]=clamp(Number(s.look[key])||0,0,100)
   }
   if('glutes' in s.detail){
@@ -365,6 +366,7 @@ export function normalizeProject(input,library){
     else if(performanceSlot(slot))checkPerformance(slot,x)
     else if(!slots.includes(slot))throw Error('Invalid attachment reference')
   }
+  validateRegions(s.attachments)
   validatePoseCharts(s.attachments)
   validateRig(s)
   for(const slot of referenceSlots)if(s.attachments[slot])validateReference(s.attachments[slot],slot)

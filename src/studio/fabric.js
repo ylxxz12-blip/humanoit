@@ -416,6 +416,9 @@ export async function createSurface(body,{studio=false}={}){
       float lipMoisture=surface.fold.y*skinExposure*lipFilm.x;
       skinFilmWidth=mix(skinFilmWidth,min(.19,skinFilmWidth),lipMoisture);
       roughnessFactor=mix(surface.skinRough,.77,surface.cloth)-surface.stocking*.117+surface.micro*.16;
+      // Compensate for a point key on maps authored under large area lamps.
+      // Keep the native lipstick coating and its independently shaped lobe.
+      roughnessFactor=mix(roughnessFactor,max(.46,roughnessFactor),influence.a*skinWeight);
       #ifdef STUDIO_PREVIEW
         diffuseColor.rgb*=mix(vec3(1.),studioClayTint,clayMode);
         roughnessFactor=mix(roughnessFactor,studioClayRoughness,clayMode);
@@ -455,7 +458,7 @@ export async function createSurface(body,{studio=false}={}){
         normal=normalize(normal+(.12-dot(normal,facet))*facet);
       `)
       .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
-      material.specularColor=mix(material.specularColor,vec3(skinLight.w*surface.paint.specular*2.),skinWeight*(1.-metalnessFactor));`)
+      material.specularColor=mix(material.specularColor,vec3(skinLight.w*surface.paint.specular*2.*skinSpecularGain),skinWeight*(1.-metalnessFactor));`)
       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
       ${shadowScatterGLSL}
       // Separate AO normally affects only ambient irradiance.

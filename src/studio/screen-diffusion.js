@@ -10,7 +10,7 @@ export function diffuseReceivers(){
     const at='#include <opaque_fragment>'
     if(!shader.fragmentShader.includes(at))throw Error('Missing studio skin output')
     shader.fragmentShader=shader.fragmentShader.replace(at,`
-      gl_FragColor=vec4(totalDiffuse,skinLight.z>.5?0.:clamp(skinWeight,0.,1.));
+      gl_FragColor=vec4(totalDiffuse,skinLight.z>.5?0.:clamp(skinWeight*skinScatterGain,0.,1.));
       return;`)
   })
   function prepare(scene,figure,other){

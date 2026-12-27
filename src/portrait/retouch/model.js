@@ -1,3 +1,4 @@
+import {record} from './history.js'
 import {updateFit} from './fit.js'
 import {iris} from './forms.js'
 import {textureTools} from './texture.js'
@@ -166,7 +167,7 @@ export async function openHead(input,photos=new Map()){
     return result
   }
   const initial=initialState(model)
-  const state=saved?check(saved.state):structuredClone(initial)
+  let state=saved?check(saved.state):structuredClone(initial)
   valid(shape.pins.length,'未定位到五官，请检查头模朝向和单位。')
   const deform=state=>shape.deform(check(state))
   const transform=(state,part)=>{
@@ -215,6 +216,19 @@ export async function openHead(input,photos=new Map()){
   const color=json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorTexture
   const imageId=json.textures?.[color?.index]?.source
   const image=json.images?.[imageId]
+  // Front V3 appends a new albedo after the last retouch bake. Its pixels
+  // already include every stroke and photo mix. The old truncation point
+  // would remove the entire new material on export. Only rebase a tagged
+  // replacement with the previous baked image still present.
+  if(saved?.originalColor!=null&&Number.isSafeInteger(saved.colorOffset)&&
+    json.materials?.[p.material]?.extras?.portraitOptics==='lip-scatter-cheek-specular-v1'&&
+    json.bufferViews[image?.bufferView]?.byteOffset>saved.colorOffset&&
+    json.images.some(i=>json.bufferViews[i.bufferView]?.byteOffset===saved.colorOffset)){
+    state=check(record(state,{...state,paint:[],blend:state.blend.map(()=>0)},'Front V3',
+      '分区底图已包含原有笔触和照片融合。保留几何与表情，旧笔触请在原工程中编辑。'))
+    delete saved.originalColor
+    delete saved.colorOffset
+  }
   const original=saved?.originalColor??image?.bufferView
   const info=json.bufferViews[original]
   const tex=textureTools({input:info&&image.mimeType==='image/png'?view(bin,json,original,Uint8Array,info.byteLength):null,

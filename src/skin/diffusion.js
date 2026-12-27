@@ -67,6 +67,7 @@ uniform sampler2D skinDiffusion;
 uniform vec2 skinRenderFlags;
 uniform vec4 skinSpread,skinBack,skinLight;
 float skinExposure,skinWeight,skinOilWeight,skinFilmWidth,skinCurvature,skinFuzzWeight,earRecess;
+float skinScatterGain,skinSpecularGain,skinLipFilm,skinCheekFilm;
 vec3 skinMacroNormal,skinEnergy;
 vec3 diffuseProfile(float cosine,vec3 curvature){
   vec3 uv=(sqrt(clamp(curvature/1.5,0.,1.))*64.+.5)/65.;
@@ -90,16 +91,28 @@ void RE_Direct_Dermal(const in IncidentLight light, const in vec3 pos, const in 
   vec3 base=BRDF_GGX_Multiscatter(L,V,N,mat);
   vec3 oil=BRDF_GGX(L,V,N,oilMat);
   vec3 sheen=mix(base,oil,skinWeight*skinOilWeight);
+  if(skinCheekFilm>0.){
+    PhysicalMaterial cheek=mat;
+    // Match the separate glossy layer and 1.445 IOR in the studio graph.
+    // Use the view Fresnel once, outside a nearly white, warm GGX lobe.
+    cheek.roughness=.35;
+    cheek.specularColor=vec3(1.,.947,.91);
+    float fresnel=.0331+.9669*pow(1.-saturate(dot(N,V)),5.);
+    float weight=skinWeight*skinCheekFilm*fresnel;
+    sheen=mix(sheen,BRDF_GGX(L,V,N,cheek),weight);
+  }
   // Leave the broad tissue response under a smoother mobile surface film.
   // Occlusion at the contact seam is applied after direct lighting.
   float film=lipCoating(vForm);
-  if(film>0.){
+  if(film>0.||skinLipFilm>0.){
     PhysicalMaterial coat=mat;
     coat.roughness=clamp(.45-.265*cosmetics.y,.205,.5);
     float glancing=pow(1.-saturate(dot(N,V)),5.);
     float fresnel=.032+.968*glancing;
     coat.specularColor=vec3(.032);
-    float amount=film*cosmetics.y;
+    // Combine source wetness and native lipstick without adding two highlights.
+    float amount=mix(film*cosmetics.y,1.,skinLipFilm);
+    coat.roughness=mix(coat.roughness,.35,skinLipFilm);
     sheen=mix(sheen*(1.-fresnel*amount),BRDF_GGX(L,V,N,coat),amount);
   }
   // A grazing light behind the ear cannot reach the floor of the bowl
@@ -113,7 +126,7 @@ void RE_Direct_Dermal(const in IncidentLight light, const in vec3 pos, const in 
 
   vec3 scatter=skinSpread.rgb*skinCurvature;
   vec3 filtered=max(vec3(0.),vec3(max(t,0.))+diffuseProfile(t,scatter));
-  vec3 blend=skinWeight*skinSpread.a*min(vec3(1.),skinSpread.rgb*vec3(1.4,.83,.62));
+  vec3 blend=skinWeight*min(1.,skinSpread.a*skinScatterGain)*min(vec3(1.),skinSpread.rgb*vec3(1.4,.83,.62));
   vec3 delta=(filtered-nl)*blend*skinRenderFlags.x;
   // Projected rest-space chord, with an obliquity correction. Thick
   // regions fade fully before the 32 mm cap in the baked attribute.
@@ -157,7 +170,15 @@ float outerLip=lipBorder(vForm)*vLipBand.z*skinRegion.w;
 float kx=length(dFdx(skinMacroNormal))/max(1.e-5,1000.*length(dx));
 float ky=length(dFdy(skinMacroNormal))/max(1.e-5,1000.*length(dy));
 skinCurvature=mix(vOptics.x,max(vOptics.x,min(1.5,max(kx,ky))),outerLip);
-skinWeight=max(skinWeight,skinExposure*outerLip);
+// Front V3 stores absolute linear scatter and specular masks. Normalise
+// around the resting skin response so the native global controls still work.
+vec4 regional=surface.mapped.region;
+vec4 influence=surface.mapped.regionMix*skinExposure;
+skinScatterGain=mix(1.,min(1.65,regional.g/.12),influence.g);
+skinSpecularGain=mix(1.,min(2.,regional.a/.50),influence.a);
+skinLipFilm=regional.r*influence.r;
+skinCheekFilm=regional.b*influence.b;
+skinWeight=max(skinWeight,max(skinExposure*outerLip,skinLipFilm));
 skinEnergy=vec3(0.);
 earRecess=0.;
 float earX=abs(vForm.x);
@@ -221,7 +242,7 @@ export const shadowScatterGLSL=`
   vec3 shadowPos=lightSpace.xyz/max(.00001,lightSpace.w);
   vec3 du=dFdx(shadowPos),dv=dFdy(shadowPos);
   float keyCos=saturate(dot(skinMacroNormal,keyDirection));
-  float strength=skinBack.w*skinWeight*skinSpread.a*keyCos*skinRenderFlags.x;
+  float strength=skinBack.w*skinWeight*min(1.,skinSpread.a*skinScatterGain)*keyCos*skinRenderFlags.x;
   if(receiveShadow && strength>0. && skinSpread.r>0. && lightSpace.w>0.){
     #ifdef CLOSE_KEY_DISK
     // Reuse the spot visibility already integrated for the direct light.

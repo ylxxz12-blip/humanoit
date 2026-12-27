@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {regionalSlots,hasRegions,validateRegions,regionalControls} from '../skin/face-map-controls.js'
 import {posedSlots,validatePoseCharts} from '../skin/posed-settings.js'
 import {posedMaps,posedMapsGLSL} from './posed-maps.js'
 import {buildLayers,createLayers,layerGLSL,layerSlots} from '../skin/texture-layers.js'
@@ -6,7 +7,7 @@ import {buildLayers,createLayers,layerGLSL,layerSlots} from '../skin/texture-lay
 export const channels=['BaseColor','Normal','Roughness','Cavity','Occlusion']
 export const tiles=['Face','Body']
 const atlasSlots=[...layerSlots,...posedSlots]
-const primary=tiles.flatMap(t=>channels.map(c=>'map'+t+c))
+const primary=[...tiles.flatMap(t=>channels.map(c=>'map'+t+c)),...regionalSlots]
 export const textureSlots=[...primary,...layerSlots]
 // Keep retired expression map attachments on round-trip, without loading them.
 export const legacyTextureSlots=['CM1','CM2','CM3','WM1','WM2','WM3'].map(k=>'mapFace'+k)
@@ -35,7 +36,7 @@ function texture(images,kind,maxTextureSize,forceSize){
   g.imageSmoothingQuality='high'
   for(let i=0;i<2;i++){
     if(!images[i].some(Boolean))continue
-    if(kind<2)g.drawImage(images[i][0],i*size,0,size,size)
+    if(kind!==2)g.drawImage(images[i][0],i*size,0,size,size)
     else{
       const combined=g.getImageData(i*size,0,size,size)
       for(let j=0;j<3;j++)if(images[i][j]){
@@ -47,24 +48,27 @@ function texture(images,kind,maxTextureSize,forceSize){
     }
   }
   const map=new T.CanvasTexture(target)
-  map.name=['Custom base color','Custom tangent normal','Custom roughness cavity occlusion'][kind]
+  map.name=['Custom base color','Custom tangent normal','Custom roughness cavity occlusion','Regional skin'][kind]
   if(kind===0)map.colorSpace=T.SRGBColorSpace
   map.anisotropy=4
   return map
 }
-function reliefMaps(groups,maxTextureSize){
+function reliefMaps(groups,maxTextureSize,items){
   const layers=[groups.map(r=>r.slice(1,2)),groups.map(r=>r.slice(2,5))]
+  // Reuse the array sampler. Both halves of this slice address the face.
+  if(hasRegions(items))layers.push(regionalSlots.map(k=>[items[k]]))
   const images=layers.flat(2).filter(Boolean)
   if(!images.length)return {}
   const size=Math.min(4096,maxTextureSize>>1,Math.max(...images.map(x=>Math.max(x.width,x.height))))
   const supported=layers.map(rows=>rows.flat().some(Boolean))
   const depth=supported.filter(Boolean).length
   const data=new Uint8Array(8*size*size*depth)
+  let slice=0
   for(const [i,rows] of layers.entries()){
     if(!supported[i])continue
     const layer=texture(rows,i+1,maxTextureSize,size)
     const canvas=layer.image
-    data.set(canvas.getContext('2d').getImageData(0,0,2*size,size).data,i&&supported[0]?8*size*size:0)
+    data.set(canvas.getContext('2d').getImageData(0,0,2*size,size).data,8*size*size*slice++)
     canvas.width=canvas.height=1
     layer.dispose()
   }
@@ -72,7 +76,7 @@ function reliefMaps(groups,maxTextureSize){
   map.name='Custom tangent and surface detail'
   map.generateMipmaps=true;map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter
   map.anisotropy=4;map.needsUpdate=true
-  return {map,maskIndex:depth-1}
+  return {map,maskIndex:supported[0]?1:0,regionIndex:supported[2]?depth-1:-1}
 }
 export function createOverrides(){
   const names=['customAlbedo','customRelief']
@@ -85,6 +89,8 @@ export function createOverrides(){
   uniforms.customGreen={value:1}
   uniforms.customFaceDetail={value:0}
   uniforms.customMaskIndex={value:0}
+  uniforms.customRegionMap={value:new T.Vector2(-1,0)}
+  uniforms.customRegion={value:new T.Vector4(0,0,0,0)}
   const layers=createLayers(),posed=posedMaps()
   Object.assign(uniforms,layers.uniforms,posed.uniforms)
   let revision=0,pending=false
@@ -103,6 +109,7 @@ export function createOverrides(){
     active=enabled=false;key=primaryKey=''
   }
   async function restore(attachments,getAsset,maxTextureSize=8192){
+    validateRegions(attachments)
     const job=++revision
     pending=true
     const pack=ids=>ids.filter(id=>attachments[id]).map(id=>id+'='+attachments[id].id).join(',')
@@ -126,7 +133,8 @@ export function createOverrides(){
       let relief
       if(groups){
         maps.push(texture(groups.map(row=>row.slice(0,1)),0,maxTextureSize))
-        relief=reliefMaps(groups,maxTextureSize)
+        validateRegions(items)
+        relief=reliefMaps(groups,maxTextureSize,items)
         maps.push(relief.map)
       }
       if(next!==key){
@@ -136,6 +144,7 @@ export function createOverrides(){
       }
       if(groups){
         clearMain()
+        uniforms.customRegionMap.value.x=relief.regionIndex??-1
         uniforms.customMaskIndex.value=relief.maskIndex??0
         for(const [i,k] of names.entries())uniforms[k].value=maps[i]??null
         for(const [i,row] of groups.entries())flags[i].fromArray(row.map(x=>x?1:0))
@@ -162,6 +171,11 @@ export function createOverrides(){
     // face channels can fade back to their procedural equivalents.
     uniforms.customFace.value.y*=T.MathUtils.clamp((look.mapFaceNormalWeight??100)/100,0,1)
     uniforms.customFace.value.z*=T.MathUtils.clamp((look.mapFaceRoughnessWeight??100)/100,0,1)
+    const region=uniforms.customRegionMap.value
+    const blend=region.x>=0?strength('Face'):0
+    const weight=i=>blend*T.MathUtils.clamp((look[regionalControls[i].id]??100)/100,0,1)
+    uniforms.customRegion.value.set(weight(0),weight(1),weight(2),weight(3))
+    region.y=weight(4)
     layers.update(strength('Body'),footMap)
     uniforms.customGreen.value=look.textureDirectX?-1:1
     uniforms.customFaceDetail.value=enabled?T.MathUtils.clamp((look.mapFaceDetail??0)/100,0,1):0
@@ -177,9 +191,11 @@ uniform sampler2D customAlbedo;
 uniform highp sampler2DArray customRelief;
 uniform float customMaskIndex;
 uniform vec4 customFace,customBody;
-uniform vec2 customAO;
+uniform vec2 customAO,customRegionMap;
+uniform vec4 customRegion;
 uniform float customGreen,customFaceDetail;
 struct CustomChannels {
+  vec4 region,regionMix;
   vec4 bodySlope;
   float normalAmount;
   float detailOver;
@@ -194,6 +210,8 @@ CustomChannels applyMaps(inout vec3 color,inout float roughness,inout float cavi
   vec4 flags=mix(customFace,customBody,body);
   float amount=mix(customAO.x,customAO.y,body);
   CustomChannels c;
+  c.region=vec4(0.);
+  c.regionMix=vec4(0.);
   c.bodySlope=vec4(0.);
   c.ts=vec3(0.,0.,1.);
   c.clothNormal=0.;
@@ -201,6 +219,14 @@ CustomChannels applyMaps(inout vec3 color,inout float roughness,inout float cavi
   c.normalAmount=flags.y;
   c.detailOver=customFaceDetail*(1.-body);
   if(flags.x>0.)color=mix(color,texture2D(customAlbedo,vTileUV).rgb,flags.x);
+  if(body<.5&&customRegionMap.x>=0.&&(customRegionMap.y>0.||any(greaterThan(customRegion,vec4(0.))))){
+    vec3 uv=vec3(vTileUV.x,1.-vTileUV.y,customRegionMap.x);
+    vec3 film=texture(customRelief,uv).rgb;
+    vec3 response=texture(customRelief,uv+vec3(.5,0.,0.)).rgb;
+    c.region=vec4(film,response.r);
+    c.regionMix=customRegion*response.b;
+    color*=mix(1.,response.g,customRegionMap.y*response.b);
+  }
   if(flags.y>0.){
     vec3 ts=texture(customRelief,vec3(vTileUV.x,1.-vTileUV.y,0.)).xyz*2.-1.;
     ts.y*=customGreen;
