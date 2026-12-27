@@ -47,12 +47,14 @@ export function previewLights(renderer){
     Object.assign(lamp.shadow,{radius:8,blurSamples:12,bias:-.00035,normalBias:.0007,intensity:.79})
   }
   renderer.shadowMap.type=THREE.VSMShadowMap
+  const positions=soft.children.filter(o=>o.isPointLight||o.isSpotLight).map(l=>[l,l.position.x])
   return {
     base,studio,soft,
     show(mode){
       base.visible=mode==='base'
       studio.visible=mode==='studio'
-      soft.visible=mode==='soft'||mode==='clay'
+      soft.visible=mode==='soft'||mode==='soft-right'||mode==='clay'
+      for(const [lamp,x] of positions)lamp.position.x=mode==='soft-right'?-x:x
       renderer.shadowMap.enabled=!base.visible
     },
     dispose(){key.shadow.dispose();main.shadow.dispose()}
@@ -75,7 +77,7 @@ const glint=`
 const skin=`
   float scatter=.10;
   #ifdef PORTRAIT_OPTICS
-    vec2 tissue=texture2D(clearcoatMap,vClearcoatMapUv).gb;
+    vec2 tissue=texture2D(clearcoatMap,vClearcoatMapUv).gb*portraitRegionGain;
     scatter=tissue.x;
   #endif
   // A small, mip-filtered component approximates colour diffusion. Preserve
@@ -140,9 +142,18 @@ function surface(source,part,geometry){
   }else if(part==='skin'){
     const packed=m.isMeshPhysicalMaterial&&m.clearcoatMap&&m.clearcoat>0&&
       m.userData.portraitOptics==='lip-scatter-cheek-specular-v1'
-    if(m.normalMap)m.normalScale.multiplyScalar(.78)
+    // Front V3 materials with calibrated regional gains already specify the
+    // intended normal strength, including Three's tangent-space Y convention.
+    const gains=packed&&m.userData.regionCoefficients
+    const calibrated=gains&&[gains.scatter,gains.cheek].every(x=>Number.isFinite(x)&&x>=0&&x<=2)
+    if(m.normalMap&&!calibrated)m.normalScale.multiplyScalar(.78)
     if(packed)m.defines={...m.defines,PORTRAIT_OPTICS:1}
     m.onBeforeCompile=shader=>{
+      if(packed){
+        shader.uniforms.portraitRegionGain={value:calibrated?
+          new THREE.Vector2(gains.scatter,gains.cheek):new THREE.Vector2(1,1)}
+        shader.fragmentShader='uniform vec2 portraitRegionGain;\n'+shader.fragmentShader
+      }
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <map_fragment>','#include <map_fragment>\n'+skin)
         .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+response)

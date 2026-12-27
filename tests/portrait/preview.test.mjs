@@ -77,6 +77,39 @@ test('only one rig lights the head and the baseline has no shadow pass',()=>{
   lights.dispose()
 })
 
+test('reversing soft light moves only the lamps and resets on leaving the mode',()=>{
+  const lights=previewLights({shadowMap:{}})
+  const key=lights.soft.children.find(l=>l.isSpotLight),x=key.position.x
+  for(const mode of ['soft-right','soft-right','clay','soft']){
+    lights.show(mode)
+    assert.equal(key.position.x,mode==='soft-right'?-x:x)
+    assert.equal(lights.soft.visible,true)
+    assert.equal(lights.studio.visible,false)
+  }
+  lights.dispose()
+})
+
+test('regional skin honours authored normal and tissue gains with legacy fallback',()=>{
+  for(const gains of [{scatter:1.1,cheek:.6},undefined,{scatter:3,cheek:0}]){
+    const root=new THREE.Group(),m=new THREE.MeshPhysicalMaterial()
+    m.map=m.clearcoatMap=m.normalMap=m.roughnessMap=new THREE.Texture()
+    m.normalScale.set(.9,-.9)
+    m.clearcoat=.6
+    m.userData={portraitOptics:'lip-scatter-cheek-specular-v1',regionCoefficients:gains}
+    const face=part(root,'Portrait',[],[],m),parts=previewSurfaces(root)
+    parts.show('soft-right')
+    const shader={uniforms:{},fragmentShader:THREE.ShaderLib.physical.fragmentShader}
+    face.material.onBeforeCompile(shader)
+    const calibrated=gains?.scatter===1.1
+    assert.deepEqual(shader.uniforms.portraitRegionGain.value.toArray(),calibrated?[1.1,.6]:[1,1])
+    assert.match(shader.fragmentShader,/gb\*portraitRegionGain/)
+    assert.equal(face.material.normalScale.y,calibrated?-.9:-.9*.78)
+    assert.equal(face.material.roughnessMap,m.roughnessMap)
+    parts.dispose()
+    assert.equal(m.normalScale.y,-.9)
+  }
+})
+
 test('review camera uses the inverse photo rotation, including pitch and roll',()=>{
   const frame=portraitCamera({centerY:-.004,orthoScale:.27,aspect:660/726})
   const camera=new THREE.OrthographicCamera(),target=new THREE.Vector3()

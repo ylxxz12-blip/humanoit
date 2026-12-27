@@ -192,7 +192,7 @@ export function portraitDialog(ctx,modal){
     const viewer=await preview(views,url,stage)
     if(!dialog.open)return viewer()
     dispose=viewer
-    const modes=[['soft','柔光棚灯'],['studio','轮廓棚灯'],['base','基础预览']]
+    const modes=[['soft','柔光棚灯'],['soft-right','柔光棚灯 · 右主光'],['studio','轮廓棚灯'],['base','基础预览']]
     if(!photo)modes.push(['clay','白模检查'])
     actions.append(select('灯光和材质',modes,'soft',mode=>viewer.studio(mode)))
     const expressions=expressionPanel(viewer)

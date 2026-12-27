@@ -41,7 +41,7 @@ function triangle(color,texture=false,expressions=false,local=false){
       // must refuse to fit it while keeping the local preview usable.
       doc.scenes[0].extras={portraitFit:{version:1,landmarksM:[]}}
       const mat=doc.materials[0]
-      mat.extras={portraitOptics:'lip-scatter-cheek-specular-v1'}
+      mat.extras={portraitOptics:'lip-scatter-cheek-specular-v1',regionCoefficients:{scatter:1.1,cheek:.6}}
       mat.extensions={
         KHR_materials_specular:{specularTexture:{index:0}},
         KHR_materials_clearcoat:{clearcoatFactor:1,clearcoatTexture:{index:0},clearcoatRoughnessFactor:.211}
@@ -290,6 +290,9 @@ try{
     await side.press('End')
     assert.equal(await focus.inputValue(),'0')
     const lit=await canvas.screenshot()
+    await light.selectOption('soft-right')
+    assert(!(await canvas.screenshot()).equals(lit))
+    assert.equal(await smile.inputValue(),'42')
     await light.selectOption('base')
     assert(!(await canvas.screenshot()).equals(lit))
     await light.selectOption('studio')
